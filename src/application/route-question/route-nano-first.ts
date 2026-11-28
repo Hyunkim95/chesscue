@@ -4,7 +4,7 @@ import { routeQuestion } from "./route-question";
 type Question = Omit<Parameters<typeof routeQuestion>[0], "online" | "cloud">;
 
 // Gemini Nano reads the question first, on the device; Rook confirms what
-// it understood. Gemini Flash, on the player's own key, is asked only when
+// it understood. Gemini Flash, through Firebase AI Logic, is asked only when
 // Nano is missing or has no answer (owner decision, 28 November 2026: use
 // Flash only for what Nano cannot do).
 export async function routeNanoFirst({

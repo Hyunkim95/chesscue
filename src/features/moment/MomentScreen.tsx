@@ -563,7 +563,7 @@ export function MomentScreen({
   readonly explainWhy?:
     | ((input: WhyInput, signal: AbortSignal) => Promise<string | undefined>)
     | undefined;
-  // Online on the player's own Gemini key: an open question while solving,
+  // Online through Firebase AI Logic: an open question while solving,
   // answered from checked board facts that never name the answer and
   // checked again before it is returned. undefined keeps the code answer.
   readonly answerOpen?:
@@ -577,7 +577,7 @@ export function MomentScreen({
   readonly models?:
     | {
         readonly nano: boolean;
-        readonly flash: "ready" | "no-key" | "offline";
+        readonly flash: "ready" | "offline";
       }
     | undefined;
   // Re-reads a question with Gemini Flash only, for "Ask Flash".
@@ -1419,10 +1419,7 @@ export function MomentScreen({
     }
     if (models && models.flash !== "ready") {
       setSay({
-        text:
-          models.flash === "offline"
-            ? "Answering that in words needs internet. Ask about one move, like “why Qxg5?”"
-            : "I'd need your Gemini key to answer that in words. Add it in Profile, or ask about one move, like “why Qxg5?”",
+        text: "Answering that in words needs internet. Ask about one move, like “why Qxg5?”",
         mood: "idle",
       });
       return true;
@@ -2421,10 +2418,7 @@ export function MomentScreen({
       models.flash !== "ready"
     ) {
       setSay({
-        text:
-          models.flash === "offline"
-            ? "Reading a question in words needs Gemini Nano on this device, or internet with your Gemini key. Name a move instead, like “why Qxg5?”"
-            : "Reading a question in words needs Gemini Nano on this device, or your Gemini key in Profile. Name a move instead, like “why Qxg5?”",
+        text: "Reading a question in words needs Gemini Nano on this device, or internet. Name a move instead, like “why Qxg5?”",
         mood: "hmm",
       });
       return;

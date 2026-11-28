@@ -11,7 +11,7 @@ const { generate, model, request, cloud } = vi.hoisted(() => ({
   request: vi.fn(),
   cloud: vi.fn(),
 }));
-vi.mock("./player-gemini", () => ({ playerGemini: cloud }));
+vi.mock("./cloud-gemini", () => ({ cloudGemini: cloud }));
 vi.mock("../firebase/firebase-client", () => ({
   initializeFirebaseClient: () => ({ status: "ready", services: { app: {} } }),
 }));
@@ -125,12 +125,12 @@ it("asks for the player's own key before any cloud research", async () => {
       "rook endings",
       new AbortController().signal,
     ),
-  ).toEqual({ ok: false, error: "no-key" });
+  ).toEqual({ ok: false, error: "no-cloud" });
   expect(request).not.toHaveBeenCalled();
 });
 it.each([
   ["quota", "quota"],
-  ["rejected", "key-rejected"],
+  ["rejected", "rejected"],
   ["failed", "unavailable"],
 ] as const)(
   "reports a %s reply from the player's key without substituting an example",

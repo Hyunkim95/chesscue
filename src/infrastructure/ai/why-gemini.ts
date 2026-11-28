@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { WhyWriter } from "../../application/explain-why/explain-why";
-import { playerGemini } from "./player-gemini";
+import { cloudGemini } from "./cloud-gemini";
 
 // The round 2 prompt from research_notes/why-explanations (cloud.mjs), with
 // counts as fragments: Gemini 3.8 Flash gave a true answer with the real
@@ -36,9 +36,9 @@ export function parseWhy(text: string): string | undefined {
   }
 }
 
-// On the player's own key; undefined without one, so the code caption stays.
+// Through Firebase AI Logic; undefined without Firebase, so the code caption stays.
 export function createFlashWhyWriter(): WhyWriter | undefined {
-  const model = playerGemini({
+  const model = cloudGemini({
     model: WHY_MODEL,
     system: WHY_PROMPT,
     schema: responseConstraint,

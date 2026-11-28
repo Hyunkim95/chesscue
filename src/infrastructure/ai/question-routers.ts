@@ -1,10 +1,3 @@
-import {
-  getAI,
-  getGenerativeModel,
-  GoogleAIBackend,
-  InferenceMode,
-  InferenceSource,
-} from "firebase/ai";
 import { z } from "zod";
 
 import {
@@ -16,8 +9,7 @@ import {
   type QuestionIntent,
   type QuestionRouter,
 } from "../../application/route-question/question-router";
-import { initializeFirebaseClient } from "../firebase/firebase-client";
-import { hasPlayerGemini, playerGemini } from "./player-gemini";
+import { cloudGemini, hasCloudGemini } from "./cloud-gemini";
 
 // The routing prompt from research_notes/rook-intent-spike: Gemini 3.8 Flash
 // routed 30/30 and 11/12 threat questions; Gemini Nano 28/30 and 9/12. The
@@ -137,71 +129,48 @@ function dangerConstraint(ids: readonly string[]) {
 }
 
 // Sends one prompt and returns the model's JSON text, or undefined.
+interface Answer {
+  readonly text: string;
+  readonly source: "on-device" | "cloud";
+}
 type Generate = (
   system: string,
   constraint: Readonly<Record<string, unknown>>,
   input: string,
   signal: AbortSignal,
-) => Promise<string | undefined>;
+) => Promise<Answer | undefined>;
 
-// Gemini Nano through Firebase's on-device route. undefined where the browser
-// has no Prompt API.
-function nanoGenerate(): Generate | undefined {
-  if (typeof window === "undefined" || window.LanguageModel === undefined)
-    return undefined;
-  const firebase = initializeFirebaseClient({
-    enableAppCheck: true,
-    appCheckDebug:
-      import.meta.env.DEV &&
-      import.meta.env.VITE_FIREBASE_APP_CHECK_DEBUG === "true",
-  });
-  if (firebase.status !== "ready") return undefined;
-  const ai = getAI(firebase.services.app, { backend: new GoogleAIBackend() });
+function generate(
+  model: string,
+  where: "prefer-on-device" | "only-in-cloud",
+): Generate | undefined {
+  if (!hasCloudGemini()) return undefined;
   return async (system, constraint, input, signal) => {
-    const model = getGenerativeModel(
-      ai,
-      {
-        mode: InferenceMode.ONLY_ON_DEVICE,
-        onDeviceParams: {
-          createOptions: {
-            expectedInputs: [{ type: "text", languages: ["en"] }],
-            expectedOutputs: [{ type: "text", languages: ["en"] }],
-            initialPrompts: [
-              { role: "system", content: [{ type: "text", value: system }] },
-            ],
-          },
-          promptOptions: { responseConstraint: constraint },
-        },
-      },
-      { timeout: TIMEOUT_MS },
-    );
-    const result = await model.generateContent(input, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
-    });
-    return result.response.inferenceSource === InferenceSource.ON_DEVICE
-      ? result.response.text()
+    const reply = await cloudGemini({
+      model,
+      system,
+      schema: constraint,
+      where,
+      ...(where === "only-in-cloud" && { thinkingLevel: "LOW" as const }),
+      timeoutMs: TIMEOUT_MS,
+    })?.request(input, signal);
+    return reply?.status === "ok"
+      ? { text: reply.text, source: reply.source }
       : undefined;
   };
 }
 
-// Gemini Flash on the player's own key. undefined without one.
-function flashGenerate(): Generate | undefined {
-  if (!hasPlayerGemini()) return undefined;
-  return (system, constraint, input, signal) =>
-    playerGemini({
-      model: FLASH_ROUTER_MODEL,
-      system,
-      schema: constraint,
-      thinkingLevel: "LOW",
-      timeoutMs: TIMEOUT_MS,
-    })?.generate(input, signal) ?? Promise.resolve(undefined);
-}
+// Firebase AI Logic hybrid: Gemini Nano on the device where Chrome has it,
+// the same request in the cloud elsewhere. Reading words is short and
+// checked by code, so either side may answer.
+const hybridGenerate = () => generate(FLASH_ROUTER_MODEL, "prefer-on-device");
+// The stronger cloud model, asked when the first reading had no answer.
+const flashGenerate = () => generate(FLASH_ROUTER_MODEL, "only-in-cloud");
 
-function router(
-  model: QuestionRouter["model"],
-  generate: Generate | undefined,
-): QuestionRouter | undefined {
+function router(generate: Generate | undefined): QuestionRouter | undefined {
   if (!generate) return undefined;
+  // Which model read the last request, for "… understood" labels.
+  let lastSource: Answer["source"] = "on-device";
   // Any failure reads as no answer, so Rook falls back to code.
   const ask = async (
     system: string,
@@ -210,13 +179,17 @@ function router(
     signal: AbortSignal,
   ) => {
     try {
-      return await generate(system, constraint, input, signal);
+      const answer = await generate(system, constraint, input, signal);
+      if (answer) lastSource = answer.source;
+      return answer?.text;
     } catch {
       return undefined;
     }
   };
   return {
-    model,
+    get model() {
+      return lastSource === "on-device" ? "Gemini Nano" : "Gemini Flash";
+    },
     async route(context, signal) {
       const text = await ask(
         SYSTEM,
@@ -280,8 +253,7 @@ function router(
   };
 }
 
-// Flash runs on the player's own key, so this is undefined without one.
-export const createFlashQuestionRouter = () =>
-  router("Gemini Flash", flashGenerate());
-export const createNanoQuestionRouter = () =>
-  router("Gemini Nano", nanoGenerate());
+// The stronger cloud model through Firebase AI Logic.
+export const createFlashQuestionRouter = () => router(flashGenerate());
+// Firebase AI Logic hybrid: Nano where Chrome has it, the cloud elsewhere.
+export const createNanoQuestionRouter = () => router(hybridGenerate());

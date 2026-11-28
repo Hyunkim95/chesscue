@@ -83,14 +83,7 @@ import { readBar } from "./read-bar";
 import type { PositionInput } from "../../domain/analysis/position-packet";
 import type { createOpenQuestionWriter } from "../../infrastructure/ai/reasoning-gemini";
 import type { answerOpenQuestion } from "../../application/explain-why/explain-reasoning";
-import {
-  forgetGeminiKey,
-  GEMINI_KEY_CHANGE,
-  geminiKey as geminiKeyText,
-  readGeminiKey,
-  saveGeminiKey,
-} from "../../infrastructure/persistence/gemini-key";
-import type { GeminiKeySave } from "../../features/profile/GeminiKeySetting";
+import { forgetSavedGeminiKey } from "../../infrastructure/persistence/gemini-key";
 import { serialEngine } from "./serial-engine";
 
 const engine = serialEngine(new StockfishAnalysisEngine());
@@ -154,8 +147,8 @@ let routerModule:
       readonly device: QuestionRouter | undefined;
     }>
   | undefined;
-// Nano is set up once. Flash runs on the player's own key, so it is made per
-// question: saving or removing the key applies at once.
+// Both run through Firebase AI Logic: the hybrid reader (Nano on the device,
+// the cloud elsewhere) is set up once, and Flash is made per question.
 async function questionRouters(): Promise<{
   cloud?: QuestionRouter;
   device?: QuestionRouter;
@@ -180,7 +173,7 @@ let whyModule:
   | Promise<{ readonly createFlashWhyWriter: () => WhyWriter | undefined }>
   | undefined;
 // Why the solved move is good: Stockfish's searches, Gemini Flash's words on
-// the player's own key, then the checker. undefined keeps the code caption.
+// Firebase AI Logic, then the checker. undefined keeps the code caption.
 async function explainWhyOnline(
   input: WhyInput,
   signal: AbortSignal,
@@ -203,19 +196,6 @@ async function explainWhyOnline(
   return result.kind === "written" ? result.text : undefined;
 }
 
-// Google checks the key before it is kept, so a typo never silently turns
-// Rook's online explanations off.
-async function saveCheckedGeminiKey(text: string): Promise<GeminiKeySave> {
-  const key = geminiKeyText.safeParse(text.trim());
-  if (!key.success) return "invalid";
-  // Loaded on demand: cloud code stays out of the first screen (SLO-014).
-  const { checkGeminiKey } =
-    await import("../../infrastructure/ai/player-gemini");
-  const check = await checkGeminiKey(key.data, AbortSignal.timeout(10_000));
-  if (check.status !== "ok") return check.status;
-  return saveGeminiKey(key.data) ? "saved" : "unsaved";
-}
-
 let openModules:
   | Promise<
       readonly [
@@ -224,7 +204,7 @@ let openModules:
       ]
     >
   | undefined;
-// An open question while solving: Gemini Flash on the player's own key,
+// An open question while solving: Gemini Flash through Firebase AI Logic,
 // from checked facts that never name the answer, then the checker.
 // undefined keeps Rook's code answer.
 async function answerOpenOnline(
@@ -348,21 +328,14 @@ export function BoardFirstScreens({
   readonly onImportFrom: (site: GameSite) => void;
 }) {
   const online = useOnline();
+  // A key saved by the earlier build is no longer used; remove it.
+  useEffect(() => {
+    forgetSavedGeminiKey();
+  }, []);
   const [attempts, setAttempts] = useState<
     readonly MomentAttemptRecord[] | undefined
   >(() => attemptCache.get(history));
   const [moment, setMoment] = useState<MomentSpec | undefined>();
-  // The player's own Gemini key, kept in step with saves from any screen.
-  const [geminiKey, setGeminiKey] = useState(readGeminiKey);
-  useEffect(() => {
-    const update = () => {
-      setGeminiKey(readGeminiKey());
-    };
-    window.addEventListener(GEMINI_KEY_CHANGE, update);
-    return () => {
-      window.removeEventListener(GEMINI_KEY_CHANGE, update);
-    };
-  }, []);
   const [voice, setVoice] = useState(() => {
     try {
       return localStorage.getItem(VOICE_KEY) === "1";
@@ -685,11 +658,7 @@ export function BoardFirstScreens({
             answerOpen={canUse("open-chat") ? answerOpenOnline : undefined}
             models={{
               nano: nanoReady,
-              flash: !online
-                ? "offline"
-                : geminiKey !== undefined && canUse("open-chat")
-                  ? "ready"
-                  : "no-key",
+              flash: online && canUse("open-chat") ? "ready" : "offline",
             }}
             askFlash={async (question, signal) => {
               const { cloud } = await questionRouters();
@@ -898,11 +867,6 @@ export function BoardFirstScreens({
           }}
           onImportFrom={(site) => {
             onImportFrom(site === "Lichess" ? "lichess" : "chesscom");
-          }}
-          geminiKey={{
-            lastFour: geminiKey?.slice(-4),
-            onSave: saveCheckedGeminiKey,
-            onRemove: forgetGeminiKey,
           }}
         />
       </AppShell>

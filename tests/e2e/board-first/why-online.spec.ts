@@ -23,15 +23,8 @@ function gemini(text: string) {
   };
 }
 
-// Flash runs only on the player's own Gemini key (owner decision,
-// 28 November 2026), sent straight to Google's Gemini API.
-const KEY = "AIza" + "e2e".repeat(11) + "xy";
-test.beforeEach(async ({ page }, testInfo) => {
-  if (testInfo.title.startsWith("without a key")) return;
-  await page.addInitScript((key) => {
-    localStorage.setItem("gemini-api-key", key);
-  }, KEY);
-});
+// Flash runs through Firebase AI Logic on ChessCue's project (owner
+// decision, 28 November 2026), with no player key.
 
 for (const width of [320, 420])
   test(`online, Why does it work? says the checked why on the point, at ${String(width)} px`, async ({
@@ -47,9 +40,8 @@ for (const width of [320, 420])
       }
       sent.push(body);
       expect(route.request().url()).toMatch(
-        /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.8-flash:generateContent$/,
+        /^https:\/\/firebasevertexai\.googleapis\.com\/v1beta\/projects\/[^/]+\/models\/gemini-3\.8-flash:generateContent$/,
       );
-      expect(await route.request().headerValue("x-goog-api-key")).toBe(KEY);
       await gemini(JSON.stringify({ why: WHY }))(route);
     });
     await page.goto("/?ui=board-first#moment/puzzle%3A0HfcA");
@@ -107,7 +99,7 @@ test("a why that fails the check keeps the code caption", async ({ page }) => {
   await expect(bubble).not.toContainText("12 points");
 });
 
-test("without a key, Rook keeps the code caption and asks Google nothing", async ({
+test("when Gemini is unreachable, Rook keeps the code caption", async ({
   page,
 }) => {
   let asked = 0;
@@ -122,6 +114,7 @@ test("without a key, Rook keeps the code caption and asks Google nothing", async
   await page.getByRole("button", { name: "Show me" }).click();
   const bubble = page.locator(".rook-bubble__text");
   await expect(bubble).toContainText(/^Qxg5\+/, { timeout: 30_000 });
+  await expect.poll(() => asked, { timeout: 30_000 }).toBeGreaterThan(0);
   await page.waitForTimeout(1_000);
-  expect(asked).toBe(0);
+  await expect(bubble).toContainText(/^Qxg5\+/);
 });

@@ -2,9 +2,9 @@ import { z } from "zod";
 
 import type { OpenContext } from "../../domain/analysis/reasoning-context";
 import type { ReasoningWriter } from "../../application/explain-why/explain-reasoning";
-import { playerGemini } from "./player-gemini";
+import { cloudGemini } from "./cloud-gemini";
 
-// Rook's reasoning answers on the player's own key (owner decision,
+// Rook's reasoning answers through Firebase AI Logic (owner decision,
 // 28 November 2026: Flash for every reasoning question). The writer phrases
 // a packet of checked facts; the validator decides whether it may be shown.
 export const REASONING_MODEL = "gemini-3.8-flash";
@@ -40,7 +40,7 @@ function parse(text: string): string | undefined {
 }
 
 function writer<Context>(system: string): ReasoningWriter<Context> | undefined {
-  const model = playerGemini({
+  const model = cloudGemini({
     model: REASONING_MODEL,
     system,
     schema,

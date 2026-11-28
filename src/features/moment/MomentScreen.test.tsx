@@ -117,7 +117,7 @@ function renderFork(
     ) => Promise<string | undefined>;
     readonly models?: {
       readonly nano: boolean;
-      readonly flash: "ready" | "no-key" | "offline";
+      readonly flash: "ready" | "offline";
     };
     readonly askFlash?: (question: {
       text: string;
@@ -962,17 +962,17 @@ describe("smart routing", () => {
     fireEvent.submit(input);
   };
 
-  it("says plainly when an open question needs the player's key", async () => {
+  it("says plainly offline that an open question needs internet", async () => {
     const answerOpen = vi.fn(() => Promise.resolve("never shown"));
     renderFork(() => Promise.resolve({ kind: "unrouted" }), {
-      online: true,
+      online: false,
       answerOpen,
-      models: { nano: true, flash: "no-key" },
+      models: { nano: true, flash: "offline" },
     });
     ask("What's going on here?");
     await waitFor(() => {
       expect(bubble()).toHaveTextContent(
-        "I'd need your Gemini key to answer that in words.",
+        "Answering that in words needs internet.",
       );
     });
     expect(answerOpen).not.toHaveBeenCalled();
@@ -986,7 +986,7 @@ describe("smart routing", () => {
     ask("Can you help me here?");
     await waitFor(() => {
       expect(bubble()).toHaveTextContent(
-        "Reading a question in words needs Gemini Nano on this device, or internet with your Gemini key.",
+        "Reading a question in words needs Gemini Nano on this device, or internet.",
       );
     });
   });
@@ -1027,7 +1027,7 @@ describe("smart routing", () => {
     expect(screen.queryByRole("button", { name: "Ask Flash" })).toBeNull();
   });
 
-  it("never offers Ask Flash without a ready key", async () => {
+  it("never offers Ask Flash offline", async () => {
     renderFork(
       () =>
         Promise.resolve({
@@ -1036,8 +1036,8 @@ describe("smart routing", () => {
           understood: "Gemini Nano understood · threats",
         } as const),
       {
-        online: true,
-        models: { nano: true, flash: "no-key" },
+        online: false,
+        models: { nano: true, flash: "offline" },
         askFlash: vi.fn(),
       },
     );
