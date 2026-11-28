@@ -25,6 +25,70 @@ export interface ReviewQuestionState {
   readonly showEvidence?: boolean | undefined;
 }
 
+export interface ReviewQuestionContext {
+  readonly text: string;
+  readonly fen: string;
+  readonly replayPly: number;
+  readonly selectedSquare: Square | undefined;
+  readonly previousTurn:
+    | { readonly text: string; readonly answer: string }
+    | undefined;
+  readonly referencedKnight: Square | undefined;
+}
+
+export type ReviewQuestionAction =
+  | {
+      readonly action: "inspect-pin";
+      readonly knight: Square;
+      readonly blocker?: Square | undefined;
+    }
+  | { readonly action: "clarify-knight" };
+
+export type InterpretReviewQuestion = (
+  context: ReviewQuestionContext,
+  signal: AbortSignal,
+) => Promise<ReviewQuestionAction | undefined>;
+
+export const REVIEW_QUESTION_FALLBACK =
+  "Ask about a pin, name a move to try, or ask what an outpost is.";
+
+function answer(state: ReviewQuestionState, copy: string): ReviewQuestionState {
+  return {
+    ...state,
+    answer: copy,
+    awaitingKnight: undefined,
+    evidence: undefined,
+    showEvidence: false,
+  };
+}
+
+export function checkReviewQuestion(
+  state: ReviewQuestionState,
+  request: ReviewQuestionAction,
+): ReviewQuestionState | undefined {
+  if (request.action === "clarify-knight")
+    return {
+      ...answer(state, "Which knight? Select it or say its square."),
+      awaitingKnight: "pin",
+    };
+
+  const board = new Chess(state.fen);
+  if (board.get(request.knight)?.type !== "n") return undefined;
+
+  const checked = checkKnightPin(
+    state,
+    board,
+    request.knight,
+    false,
+    request.blocker,
+  );
+  return {
+    ...checked,
+    showEvidence: checked.evidence !== undefined,
+    selected: undefined,
+  };
+}
+
 function alignmentEvidence(
   alignment: NonNullable<ReturnType<typeof kingAlignment>>,
 ) {
@@ -71,19 +135,13 @@ export function answerReviewQuestion(
   state: ReviewQuestionState,
   rootFen: string,
   input: string,
-): ReviewQuestionState {
+): ReviewQuestionState | undefined {
   const text = voiceNotation(input)
     .trim()
     .replace(/[’']/g, "")
     .replace(/[?!.]+$/, "");
   const board = new Chess(state.fen);
-  const answer = (copy: string): ReviewQuestionState => ({
-    ...state,
-    answer: copy,
-    awaitingKnight: undefined,
-    evidence: undefined,
-    showEvidence: false,
-  });
+  const reply = (copy: string) => answer(state, copy);
 
   if (/^(?:go |take me )?back to before (?:the |that )?pawn mov/.test(text)) {
     return {
@@ -105,7 +163,7 @@ export function answerReviewQuestion(
     return { ...state, showEvidence: true };
 
   if (/^(?:whats|what is|define) (?:an? )?outpost\b/.test(text))
-    return answer(
+    return reply(
       "An outpost is a square where a piece can settle without an enemy pawn driving it away. A knight often uses one.",
     );
 
@@ -120,7 +178,7 @@ export function answerReviewQuestion(
     );
     const refersToPawn = /\b(?:that|this) pawn\b/.test(text);
     if (refersToPawn && !blocker)
-      return answer(
+      return reply(
         "Which pawn? Name its starting square and where it should go.",
       );
     const legal = movesInWords(text, state.fen);
@@ -129,11 +187,11 @@ export function answerReviewQuestion(
       : legal;
     const [move] = moves;
     if (!move)
-      return answer(
+      return reply(
         "I couldn’t find that legal move here. Name its starting square and destination.",
       );
     if (moves.length > 1)
-      return answer(
+      return reply(
         `Which move? ${joinedAnd(moves.map(({ san }) => san))} are legal.`,
       );
     const next = reviewVariation(state, move);
@@ -154,9 +212,7 @@ export function answerReviewQuestion(
     (choosingKnight && state.awaitingKnight === "leave") ||
     /\b(?:jump|move|leave|escape)\b.*(?:away|now|leave)/.test(text);
   if (!/\bpin(?:ned)?\b/.test(text) && !asksToLeave && !choosingKnight)
-    return answer(
-      "Ask about a pin, name a move to try, or ask what an outpost is.",
-    );
+    return undefined;
 
   const color: Color | undefined = /\bblack\b/.test(text)
     ? "b"
@@ -175,7 +231,7 @@ export function answerReviewQuestion(
   const [knight] = candidates;
   if (!knight || candidates.length > 1)
     return {
-      ...answer(
+      ...reply(
         candidates.length > 1
           ? `Which knight? Select one or say its square: ${joinedAnd(candidates)}.`
           : "Which knight? Select it or say its square.",
@@ -183,8 +239,19 @@ export function answerReviewQuestion(
       awaitingKnight: asksToLeave ? "leave" : "pin",
     };
 
+  return checkKnightPin(state, board, knight, asksToLeave);
+}
+
+function checkKnightPin(
+  state: ReviewQuestionState,
+  board: Chess,
+  knight: Square,
+  asksToLeave: boolean,
+  claimedBlocker?: Square,
+): ReviewQuestionState {
   const piece = board.get(knight);
-  if (!piece) return answer("Which knight? Select it or say its square.");
+  if (!piece)
+    return answer(state, "Which knight? Select it or say its square.");
   const alignment = kingAlignment(board, knight);
   const escapes = board.moves({ square: knight, verbose: true });
   const namedKnight = `${sideName(piece.color)}’s knight on ${knight}`;
@@ -216,7 +283,10 @@ export function answerReviewQuestion(
 
   const pinned = alignment?.blockers.length === 0;
   if (!alignment)
-    return { ...answer(`${namedKnight} has no pin to its king.`), knight };
+    return {
+      ...answer(state, `${namedKnight} has no pin to its king.`),
+      knight,
+    };
   const source = board.get(alignment.source);
   const blocks = alignment.blockers.map((square) => {
     const blocker = board.get(square);
@@ -232,8 +302,15 @@ export function answerReviewQuestion(
   const detail = pinned
     ? `${namedKnight} shields the king on ${alignment.king} from the ${source ? PIECE_NAME[source.type] : "attacker"} on ${alignment.source}.`
     : `The ${source ? PIECE_NAME[source.type] : "attacker"} on ${alignment.source} attacks ${namedKnight}, but ${joinedAnd(blocks)} ${blocks.length === 1 ? "blocks" : "block"} the line to ${alignment.king}.`;
+  const correction =
+    claimedBlocker && !alignment.blockers.includes(claimedBlocker)
+      ? `${claimedBlocker} does not block this line. `
+      : "";
   return {
-    ...answer(detail + (escape ? ` ${escape.san} is legal.` : "")),
+    ...answer(
+      state,
+      correction + detail + (escape ? ` ${escape.san} is legal.` : ""),
+    ),
     knight,
     evidence: alignmentEvidence(alignment),
   };

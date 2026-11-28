@@ -1,10 +1,13 @@
 import { Chess, SQUARES, type Square } from "chess.js";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { buildGameReplay } from "../../domain/analysis/replay-game";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
 import {
   answerReviewQuestion,
+  checkReviewQuestion,
+  REVIEW_QUESTION_FALLBACK,
+  type InterpretReviewQuestion,
   reviewVariation,
   sideName,
   type ReviewQuestionState,
@@ -75,6 +78,7 @@ export function GameWatchScreen({
   evaluations,
   resume,
   onTry,
+  interpretQuestion,
   onAnalyze,
 }: {
   readonly game: GameRecord;
@@ -85,6 +89,7 @@ export function GameWatchScreen({
   readonly markers: WatchMarkers;
   readonly evaluations: WatchEvaluations;
   readonly resume?: WatchResume | undefined;
+  readonly interpretQuestion?: InterpretReviewQuestion | undefined;
   readonly onTry: (ply: number) => void;
   // Opens the next-move tool on the position shown.
   readonly onAnalyze?: (fen: string, ply: number) => void;
@@ -114,7 +119,20 @@ export function GameWatchScreen({
   const stopAfter = (ply: number, seen: ReadonlySet<number>) =>
     found.find((marker) => marker.ply - 1 === ply && !seen.has(marker.ply));
 
-  const [discussion, setDiscussion] = useState<ReviewQuestionState>();
+  const [discussion, setDiscussion] = useState<{
+    readonly position: ReviewQuestionState;
+    readonly question?: string | undefined;
+    readonly understood?: string | undefined;
+  }>();
+  const request = useRef<AbortController | undefined>(undefined);
+  const [readingQuestion, setReadingQuestion] = useState(false);
+
+  useEffect(
+    () => () => {
+      request.current?.abort();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (playback.kind !== "playing") return;
@@ -146,7 +164,9 @@ export function GameWatchScreen({
         : playback.ply;
   const frame = replay.frames[ply];
   const canAsk = frame && playback.kind === "paused";
-  const position = canAsk ? (discussion ?? { fen: frame.fen }) : undefined;
+  const position = canAsk
+    ? (discussion?.position ?? { fen: frame.fen })
+    : undefined;
   const chess = position ? new Chess(position.fen) : undefined;
   const legal =
     chess && position?.selected
@@ -165,10 +185,76 @@ export function GameWatchScreen({
         ? "Finding your moments…"
         : "Moments unavailable";
 
+  function cancelQuestion() {
+    request.current?.abort();
+    request.current = undefined;
+    setReadingQuestion(false);
+  }
+
+  function updateDiscussion(next?: ReviewQuestionState) {
+    cancelQuestion();
+    setDiscussion((current) =>
+      next === undefined
+        ? undefined
+        : current?.position.fen === next.fen &&
+            current.position.answer === next.answer
+          ? { ...current, position: next }
+          : { position: next },
+    );
+  }
+
+  async function askQuestion(input: string) {
+    if (!frame || !position) return;
+    cancelQuestion();
+    const text = input.slice(0, 500);
+    const local = answerReviewQuestion(position, frame.fen, text);
+    const fallback = local ?? {
+      ...position,
+      answer: REVIEW_QUESTION_FALLBACK,
+      evidence: undefined,
+      showEvidence: false,
+    };
+    if (
+      (local && (!local.awaitingKnight || !position.knight)) ||
+      !navigator.onLine ||
+      !interpretQuestion
+    ) {
+      setDiscussion({ position: fallback, question: text });
+      return;
+    }
+
+    const pending = new AbortController();
+    request.current = pending;
+    setReadingQuestion(true);
+    const action = await interpretQuestion(
+      {
+        text,
+        fen: position.fen,
+        replayPly: ply,
+        selectedSquare: position.selected,
+        referencedKnight: position.knight,
+        previousTurn:
+          discussion?.question && position.answer
+            ? { text: discussion.question, answer: position.answer }
+            : undefined,
+      },
+      pending.signal,
+    ).catch(() => undefined);
+    if (pending.signal.aborted || request.current !== pending) return;
+    request.current = undefined;
+    setReadingQuestion(false);
+    const checked = action && checkReviewQuestion(position, action);
+    setDiscussion({
+      position: checked ?? fallback,
+      question: text,
+      understood: checked ? "Gemini Flash understood" : undefined,
+    });
+  }
+
   function selectBoardSquare(target: Square) {
     if (!position || !chess || !frame) return;
     if (position.awaitingKnight && chess.get(target)?.type === "n") {
-      setDiscussion(
+      updateDiscussion(
         answerReviewQuestion(
           { ...position, selected: target },
           frame.fen,
@@ -180,14 +266,14 @@ export function GameWatchScreen({
     const moves = legal.filter(({ to }) => to === target);
     const [move] = moves;
     if (move && moves.length === 1) {
-      setDiscussion(reviewVariation(position, move));
+      updateDiscussion(reviewVariation(position, move));
     } else if (moves.length > 1) {
-      setDiscussion({
+      updateDiscussion({
         ...position,
         answer: "Name which piece to promote to, for example e8=Q.",
       });
     } else {
-      setDiscussion({
+      updateDiscussion({
         ...position,
         selected:
           chess.get(target) && position.selected !== target
@@ -198,16 +284,16 @@ export function GameWatchScreen({
   }
 
   function stopAt(marker: WatchMarker) {
-    setDiscussion(undefined);
+    updateDiscussion(undefined);
     setPlayback({ kind: "stopped", marker });
   }
   function keepWatching(marker: WatchMarker) {
-    setDiscussion(undefined);
+    updateDiscussion(undefined);
     setPassed((seen) => new Set([...seen, marker.ply]));
     setPlayback({ kind: "playing", ply: marker.ply - 1 });
   }
   function restart() {
-    setDiscussion(undefined);
+    updateDiscussion(undefined);
     setPassed(new Set());
     const marker = stopAfter(0, new Set());
     setPlayback(
@@ -365,7 +451,13 @@ export function GameWatchScreen({
           <RookCharacter
             mood={stopped ? (stopped.kind === "win" ? "warm" : "hmm") : "idle"}
           />
-          <RookBubble>{position?.answer ?? caption}</RookBubble>
+          <RookBubble
+            understood={readingQuestion ? undefined : discussion?.understood}
+          >
+            {readingQuestion
+              ? "Checking your question…"
+              : (position?.answer ?? caption)}
+          </RookBubble>
         </RookSays>
         {position && frame && (
           <>
@@ -374,7 +466,7 @@ export function GameWatchScreen({
                 {showWhy && (
                   <Pill
                     onClick={() => {
-                      setDiscussion({ ...position, showEvidence: true });
+                      updateDiscussion({ ...position, showEvidence: true });
                     }}
                   >
                     Show why
@@ -383,7 +475,7 @@ export function GameWatchScreen({
                 {canReset && (
                   <Pill
                     onClick={() => {
-                      setDiscussion(undefined);
+                      updateDiscussion(undefined);
                     }}
                   >
                     ↺ Reset
@@ -394,7 +486,7 @@ export function GameWatchScreen({
             <ReplayAsk
               key={`${String(ply)}:${position.fen}`}
               onQuestion={(text) => {
-                setDiscussion(answerReviewQuestion(position, frame.fen, text));
+                void askQuestion(text);
               }}
             />
           </>
@@ -432,7 +524,7 @@ export function GameWatchScreen({
             <Pill
               aria-label={playback.kind === "playing" ? "Pause" : "Play"}
               onClick={() => {
-                setDiscussion(undefined);
+                updateDiscussion(undefined);
                 setPlayback(
                   playback.kind === "playing"
                     ? { kind: "paused", ply }

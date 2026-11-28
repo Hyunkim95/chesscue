@@ -2087,6 +2087,11 @@ function PlayerApp({
                 : watchReport
             }
             resume={watchResume.get(reviewRoute)}
+            interpretQuestion={async (context, signal) => {
+              const { interpretReviewQuestion } =
+                await import("../infrastructure/ai/review-question-gemini");
+              return interpretReviewQuestion(context, signal);
+            }}
             onTry={(ply) => {
               watchResume.set(reviewRoute, { kind: "marker", ply });
               setView("review", `${reviewRoute}/moment/${String(ply)}`);

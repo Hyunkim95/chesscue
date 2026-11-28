@@ -65,9 +65,15 @@ Compare Nano with the same checked evidence and deterministic coaching as a base
 
 ## Position questions in Review
 
-Pause a board-first game replay to ask Rook about the position shown. Typed questions and browser speech transcripts share the same local handler. The first turn supports pin questions about a named or selected knight. When several knights fit, Rook asks the player to identify the square. Chess.js checks the alignment and legal moves. The answer controls its own board marks, and a pawn or proof move opens a temporary variation. Reset returns to the replay position and its original ply. Resume or leave the replay to discard the variation and any pending speech.
+Pause a board-first game replay to ask Rook about the position shown. Typed questions and browser speech transcripts share the same handler. The first turn supports pin questions about a named or selected knight. When several knights fit, Rook asks the player to identify the square. Chess.js checks the alignment and legal moves. The answer controls its own board marks, and a pawn or proof move opens a temporary variation. Reset returns to the replay position and its original ply. Resume or leave the replay to discard the variation and any pending speech.
 
 The Ruy Lopez fixture uses the initial position through 3.Bb5. Both black knights can go to e7, so the verified SAN for the c6 knight is `Nce7`. After `d6`, White can castle kingside to demonstrate the pin on Black's turn. Black then has no legal move from c6. No model or engine search is needed for these facts.
+
+### Online pin follow-up spike
+
+When local routing cannot resolve a question in paused Review, Gemini Flash through the app's existing Firebase AI Logic adapter receives the words, the displayed FEN and replay ply, the selection, and the preceding turn. The structured result requests a knight pin check or a clarification. Chess.js checks the requested square, alignment and legal moves. Code writes the response and shows the associated marks. The original position stays open while the request runs. Playback, a board edit, a new question or leaving Review cancels the pending answer. The cloud request has a 10-second deadline. Offline and unavailable-model paths use the local result.
+
+The browser tests intercept the online adapter at its HTTP boundary. They check the exact d7 objection, a paraphrase, an incorrect square returned by the model, a delayed reply after playback, and the variation and rewind. These tests verify app behavior with supplied model decisions.
 
 ### Ruy Lopez replay check
 

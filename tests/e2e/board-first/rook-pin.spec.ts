@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 test.use({ reducedMotion: "reduce" });
 
@@ -195,4 +195,124 @@ test("a board move and a concept question stay outside the saved game", async ({
     page.getByRole("gridcell", { name: /^Black knight on c6/ }),
   ).toBeVisible();
   await expect(page.getByRole("grid", { name: /after 5 moves/ })).toBeVisible();
+});
+
+async function modelReply(route: Route, action: Record<string, string>) {
+  await route.fulfill({
+    json: {
+      candidates: [
+        {
+          content: { role: "model", parts: [{ text: JSON.stringify(action) }] },
+          finishReason: "STOP",
+        },
+      ],
+    },
+  });
+}
+
+test("online interpretation checks an objection against the prior pin on the displayed board", async ({
+  page,
+}) => {
+  const received: string[] = [];
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (!body.includes("referencedKnight")) {
+      await route.abort();
+      return;
+    }
+    received.push(body);
+    await modelReply(route, {
+      action: "inspect-pin",
+      knight: received.length === 3 ? "d7" : "c6",
+      blocker: "d7",
+    });
+  });
+  await openReview(page);
+  const bubble = page.locator(".rook-bubble__text");
+  await ask(page, "Is the knight on c6 pinned?");
+  const previous = await bubble.innerText();
+  expect(previous).toContain("Nce7 is legal.");
+
+  const objection =
+    "But the pawn on d7 blocks the bishop's line to the king, right?";
+  await ask(page, objection);
+  await expect(bubble).toContainText(/d7.*block.*e8.*Nce7/i);
+  expect(received).toHaveLength(1);
+  expect(received[0]).toContain(objection);
+  expect(received[0]).toContain("Is the knight on c6 pinned?");
+  expect(received[0]).toContain("r1bqkbnr/pppp1ppp/2n5/1B2p3/");
+  await expect(page.locator(".rook-bubble__understood")).toHaveText(
+    "Gemini Flash understood",
+  );
+  await expect(page.locator(".chess-board__square--outline-coral")).toHaveCount(
+    4,
+  );
+  await expect(
+    page.getByRole("grid", { name: /after 5 moves.*Black to move/ }),
+  ).toBeVisible();
+
+  await ask(
+    page,
+    "Does that pawn interrupt the bishop's attack down the diagonal?",
+  );
+  await expect.poll(() => received.length).toBe(2);
+  await expect(bubble).toContainText(/d7.*block.*e8.*Nce7/i);
+  expect(received[1]).toContain(objection);
+
+  await ask(page, "What is in the bishop's way?");
+  await expect(bubble).toContainText("Ask about a pin");
+  expect(received).toHaveLength(3);
+  await expect(page.locator(".rook-bubble__understood")).toHaveCount(0);
+  await expect(page.locator(".chess-board__square--outline-coral")).toHaveCount(
+    0,
+  );
+
+  await ask(page, "What if that pawn moves to d6?");
+  await expect(bubble).toContainText("d7 is empty");
+  await ask(page, "Go back to before the pawn move");
+  await expect(
+    page.getByRole("gridcell", { name: /^Black pawn on d7/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("grid", { name: /after 5 moves.*Black to move/ }),
+  ).toBeVisible();
+});
+
+test("an online interpretation expires when replay advances", async ({
+  page,
+}) => {
+  let requestStarted = false;
+  let replyFinished = false;
+  const nextBoard = page.getByRole("grid", { name: /after 6 moves/ });
+  await page.route("**/*:generateContent*", async (route) => {
+    if (!(route.request().postData() ?? "").includes("referencedKnight")) {
+      await route.abort();
+      return;
+    }
+    requestStarted = true;
+    await nextBoard.waitFor();
+    await modelReply(route, {
+      action: "inspect-pin",
+      knight: "c6",
+      blocker: "d7",
+    }).catch(() => undefined);
+    replyFinished = true;
+  });
+  await openReview(page);
+  await ask(page, "Is the knight on c6 pinned?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    "Nce7 is legal.",
+  );
+  await ask(page, "But the pawn on d7 is in the way, right?");
+  await expect.poll(() => requestStarted).toBe(true);
+  await expect(page.locator(".rook-bubble__text")).toHaveText(
+    "Checking your question…",
+  );
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.clock.runFor(1_000);
+  await expect(nextBoard).toBeVisible();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect.poll(() => replyFinished).toBe(true);
+  await expect(page.locator(".rook-bubble__text")).toContainText("a6");
+  await expect(page.locator(".rook-bubble__understood")).toHaveCount(0);
 });
