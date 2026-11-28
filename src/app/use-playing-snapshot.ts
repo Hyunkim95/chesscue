@@ -14,10 +14,7 @@ import {
 } from "../domain/curriculum/playing-snapshot";
 import { detectOnDeviceCapability } from "../infrastructure/ai/on-device-capability";
 import { ANALYSIS_VERSION } from "./adaptive-profile";
-import {
-  boardSequence,
-  predictBoardUnits,
-} from "../domain/curriculum/board-unit-model";
+import { boardSequence } from "../domain/curriculum/board-unit-model";
 
 // Adds the board model's unit to each drill so the practice recommendation
 // follows the tactic in the missed line. Results are cached per position and
@@ -27,10 +24,10 @@ async function addBoardUnits(
   history: PlayerHistory,
   isCurrent: () => boolean,
 ) {
-  const { loadBoardUnitModel } =
-    await import("../infrastructure/models/board-unit-model-asset");
-  const model = await loadBoardUnitModel();
-  if (!model) return;
+  const [{ BOARD_UNIT_MODEL }, { predictBoardUnit }] = await Promise.all([
+    import("../infrastructure/models/board-unit-model-asset"),
+    import("../infrastructure/models/board-unit-predictor"),
+  ]);
   const prediction = z.object({
     unitId: z.string().min(1),
     probability: z.number().min(0).max(1),
@@ -41,32 +38,33 @@ async function addBoardUnits(
     const { fen, verification } = entry.drill.exercise;
     const fens = boardSequence(fen, verification.principalVariation);
     if (!fens) continue;
-    const key = history.key(JSON.stringify([model.name, fens]));
-    let cached: z.infer<typeof prediction> | undefined;
+    const key = history.key(JSON.stringify([BOARD_UNIT_MODEL, fens]));
+    let top: z.infer<typeof prediction> | undefined;
     try {
       const stored = prediction.safeParse(
         JSON.parse(localStorage.getItem(key) ?? "null"),
       );
-      if (stored.success) cached = stored.data;
+      if (stored.success) top = stored.data;
     } catch {
       // An unreadable cache entry is recomputed.
     }
-    const top = cached ?? predictBoardUnits(model, fens)[0];
-    if (!top) continue;
-    if (!cached) {
+    if (!top) {
+      // In a worker, so taps and screen changes are never held up behind
+      // the model (SLO-014).
+      const answer = await predictBoardUnit(fens);
+      if (answer?.model !== BOARD_UNIT_MODEL) continue;
+      top = answer.top;
       try {
         localStorage.setItem(key, JSON.stringify(top));
       } catch {
         // Storage is a cache only.
       }
-      // Yield between predictions so the panel stays responsive.
-      await new Promise((resolve) => setTimeout(resolve, 0));
     }
     moves[index] = {
       ...entry,
       drill: {
         ...entry.drill,
-        predictedUnit: { ...top, model: model.name },
+        predictedUnit: { ...top, model: BOARD_UNIT_MODEL },
       },
     };
   }
@@ -103,6 +101,10 @@ export function usePlayingSnapshot(
   }>();
   // Completed games and their active-version analysis are immutable.
   const observations = useRef(new Map<string, readonly ObservedMove[]>());
+  // Each game's moments as soon as they are read. A run cut short by a new
+  // analysis or a screen change resumes from here instead of replaying every
+  // game's lines again (SLO-014).
+  const read = useRef(new Map<string, readonly ObservedMove[]>());
   // The inputs of the last run that finished. Switching to a screen that does
   // not need the snapshot and back keeps it instead of rebuilding it.
   const finished = useRef<
@@ -161,8 +163,14 @@ export function usePlayingSnapshot(
         JSON.stringify([history.name, game.id]);
       function collect(game: GameRecord, analysis: CompletedGameAnalysis) {
         const start = newMoves.length;
-        newMoves.push(...observedGameMoves(game, analysis));
-        newGames.push({ key: keyFor(game), start, end: newMoves.length });
+        const key = keyFor(game);
+        let moments = read.current.get(key);
+        if (moments === undefined) {
+          moments = observedGameMoves(game, analysis);
+          read.current.set(key, moments);
+        }
+        newMoves.push(...moments);
+        newGames.push({ key, start, end: newMoves.length });
         checked++;
       }
       for (const game of eligible) {
