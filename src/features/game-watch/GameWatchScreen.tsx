@@ -163,6 +163,7 @@ export function GameWatchScreen({
         ? playback.marker.ply - 1
         : playback.ply;
   const frame = replay.frames[ply];
+  const previousFrame = replay.frames[ply - 1];
   const canAsk = frame && playback.kind === "paused";
   const position = canAsk
     ? (discussion?.position ?? { fen: frame.fen })
@@ -231,6 +232,7 @@ export function GameWatchScreen({
         text,
         fen: position.fen,
         replayPly: ply,
+        lastMoveSan: position.move?.san ?? frame.lastMoveSan ?? undefined,
         selectedSquare: position.selected,
         referencedKnight: position.knight,
         previousTurn:
@@ -243,7 +245,12 @@ export function GameWatchScreen({
     if (pending.signal.aborted || request.current !== pending) return;
     request.current = undefined;
     setReadingQuestion(false);
-    const checked = action && checkReviewQuestion(position, action);
+    const recordedMove =
+      frame.lastMoveUci && previousFrame
+        ? { fenBefore: previousFrame.fen, uci: frame.lastMoveUci }
+        : undefined;
+    const checked =
+      action && checkReviewQuestion(position, action, recordedMove);
     setDiscussion({
       position: checked ?? fallback,
       question: text,

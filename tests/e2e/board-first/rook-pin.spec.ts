@@ -5,16 +5,23 @@ test.use({ reducedMotion: "reduce" });
 const pgn =
   '[White "Maya"]\n[Black "Me"]\n[Result "1/2-1/2"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 1/2-1/2';
 
-async function openReview(page: Page) {
+async function openReview(
+  page: Page,
+  record = pgn,
+  ply = 5,
+  side: "White" | "Black" = "Black",
+) {
   await page.clock.install();
   await page.goto("/?ui=board-first#import");
-  await page.getByLabel("Paste completed PGN games").fill(pgn);
-  await page.getByRole("radio", { name: "I played Black" }).check();
+  await page.getByLabel("Paste completed PGN games").fill(record);
+  await page.getByRole("radio", { name: `I played ${side}` }).check();
   await page.getByRole("button", { name: "Import games", exact: true }).click();
   const board = page.getByRole("grid", { name: /after 0 moves/ });
   await expect(board).toBeVisible({ timeout: 20_000 });
-  await page.clock.runFor(5_000);
-  await expect(page.getByRole("grid", { name: /after 5 moves/ })).toBeVisible();
+  await page.clock.runFor(ply * 1_000);
+  await expect(
+    page.getByRole("grid", { name: new RegExp(`after ${String(ply)} moves`) }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
 }
 
@@ -316,3 +323,58 @@ test("an online interpretation expires when replay advances", async ({
   await expect(page.locator(".rook-bubble__text")).toContainText("a6");
   await expect(page.locator(".rook-bubble__understood")).toHaveCount(0);
 });
+
+for (const entry of [
+  {
+    fen: "5rk1/pp3ppp/8/8/8/8/PP3PPP/R5K1 w - - 0 1",
+    moves: "1. Rd1 Re8",
+    side: "White",
+    expected: /Rd1.*open d-file.*Neither side has a pawn.*clear line to d8/,
+    arrow: "d1:d8",
+  },
+  {
+    fen: "r5k1/pp3ppp/8/8/8/8/PP1P1PPP/5RK1 b - - 0 1",
+    moves: "1... Rd8 2. Re1",
+    side: "Black",
+    expected: /Rd8.*half-open d-file.*White still has a pawn on d2.*attacks d2/,
+    arrow: "d8:d2",
+  },
+] as const) {
+  test(`Rook teaches the verified rook move from ${entry.side}'s replay`, async ({
+    page,
+  }) => {
+    let request = "";
+    await page.route("**/*:generateContent*", async (route) => {
+      const body = route.request().postData() ?? "";
+      if (!body.includes("replayPly")) {
+        await route.abort();
+        return;
+      }
+      request = body;
+      await modelReply(route, { action: "explain-move" });
+    });
+    await openReview(
+      page,
+      `[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "${entry.fen}"]\n[Result "1/2-1/2"]\n\n${entry.moves} 1/2-1/2`,
+      1,
+      entry.side,
+    );
+    const question = "Show me why this rook move is good";
+    await ask(page, question);
+    await expect(page.locator(".rook-bubble__text")).toContainText(
+      entry.expected,
+    );
+    expect(request).toContain(question);
+    expect(request).toContain(entry.moves.includes("Rd8") ? "Rd8" : "Rd1");
+    await expect(
+      page.locator(".chess-board__square--outline-coral"),
+    ).toHaveCount(8);
+    await expect(
+      page.getByRole("grid", { name: /after 1 moves/ }),
+    ).toBeVisible();
+    await expect(page.getByText("Preview · not played")).toHaveCount(0);
+    await expect(
+      page.locator(`[data-move-cue-arrow='${entry.arrow}']`),
+    ).toHaveCount(1);
+  });
+}

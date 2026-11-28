@@ -9,7 +9,7 @@ const system = `You choose a board check for Rook in a paused chess replay.
 Read the player's latest words in light of the previous turn and the position shown.
 A follow-up may challenge, confirm or ask for the reason behind a pin without saying "pin" again.
 For a question about a knight pinned to its king, return inspect-pin and the knight's square. If the player asks about a particular square blocking that line, include that square as blocker, whether or not you think the claim is correct.
-Prefer the piece clearly named in the latest turn, then the piece the question refers to in the prior turn or on the board. If no unique knight can be identified, return clarify-knight. For other requests, return unsupported.
+Prefer the piece clearly named in the latest turn, then the piece the question refers to in the prior turn or on the board. If no unique knight can be identified, return clarify-knight. When the player asks what the last move on this board does or why it was played, return explain-move if lastMoveSan is supplied. For requests about a different move, or other requests, return unsupported.
 Choose the check only. The app investigates the position, generates the answer and controls the board.`;
 
 const output = z.discriminatedUnion("action", [
@@ -21,6 +21,7 @@ const output = z.discriminatedUnion("action", [
     })
     .strict(),
   z.object({ action: z.literal("clarify-knight") }).strict(),
+  z.object({ action: z.literal("explain-move") }).strict(),
   z.object({ action: z.literal("unsupported") }).strict(),
 ]);
 
@@ -29,7 +30,7 @@ const schema = {
   properties: {
     action: {
       type: "string",
-      enum: ["inspect-pin", "clarify-knight", "unsupported"],
+      enum: ["inspect-pin", "clarify-knight", "explain-move", "unsupported"],
     },
     knight: { type: "string", enum: SQUARES },
     blocker: { type: "string", enum: SQUARES },

@@ -71,7 +71,9 @@ The Ruy Lopez fixture uses the initial position through 3.Bb5. Both black knight
 
 ### Online pin follow-up spike
 
-When local routing cannot resolve a question in paused Review, Gemini Flash through the app's existing Firebase AI Logic adapter receives the words, the displayed FEN and replay ply, the selection, and the preceding turn. The structured result requests a knight pin check or a clarification. Chess.js checks the requested square, alignment and legal moves. Code writes the response and shows the associated marks. The original position stays open while the request runs. Playback, a board edit, a new question or leaving Review cancels the pending answer. The cloud request has a 10-second deadline. Offline and unavailable-model paths use the local result.
+When local routing cannot resolve a question in paused Review, Gemini Flash through the app's existing Firebase AI Logic adapter receives the words, the displayed FEN and replay ply, the selection, and the preceding turn. The structured result requests a knight pin check, a move explanation, or a clarification. Chess.js checks the requested square, alignment and legal moves. Code writes the response and shows the associated marks. The original position stays open while the request runs. Playback, a board edit, a new question or leaving Review cancels the pending answer. The cloud request has a 10-second deadline. Offline and unavailable-model paths use the local result.
+
+For a move explanation, the model identifies the last displayed move as the subject. Chess.js replays that move and checks what it achieved. A rook on an open file highlights the file and any clear line. A half-open file highlights the opposing pawn that remains and marks an attack only when the board supports one. The answer gives the visible benefit. A claim about which move is stronger needs a comparable engine search.
 
 The browser tests intercept the online adapter at its HTTP boundary. They check the exact d7 objection, a paraphrase, an incorrect square returned by the model, a delayed reply after playback, and the variation and rewind. These tests verify app behavior with supplied model decisions.
 

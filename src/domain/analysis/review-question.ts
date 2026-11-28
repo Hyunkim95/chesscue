@@ -2,7 +2,16 @@ import { Chess, SQUARES, type Color, type Move, type Square } from "chess.js";
 
 import { movesInWords } from "../game/exploration-intent";
 import { voiceNotation } from "../game/voice-notation";
-import { joinedAnd, kingAlignment, PIECE_NAME } from "./board-relations";
+import {
+  fileOf,
+  joinedAnd,
+  kingAlignment,
+  PIECE_NAME,
+  PIECE_VALUE,
+  piecesOf,
+  rankOf,
+  squareAt,
+} from "./board-relations";
 import type { BoardArrow } from "./board-move-cues";
 
 export const sideName = (color: "w" | "b") =>
@@ -29,6 +38,7 @@ export interface ReviewQuestionContext {
   readonly text: string;
   readonly fen: string;
   readonly replayPly: number;
+  readonly lastMoveSan: string | undefined;
   readonly selectedSquare: Square | undefined;
   readonly previousTurn:
     | { readonly text: string; readonly answer: string }
@@ -42,7 +52,8 @@ export type ReviewQuestionAction =
       readonly knight: Square;
       readonly blocker?: Square | undefined;
     }
-  | { readonly action: "clarify-knight" };
+  | { readonly action: "clarify-knight" }
+  | { readonly action: "explain-move" };
 
 export type InterpretReviewQuestion = (
   context: ReviewQuestionContext,
@@ -62,10 +73,18 @@ function answer(state: ReviewQuestionState, copy: string): ReviewQuestionState {
   };
 }
 
+interface RecordedReviewMove {
+  readonly fenBefore: string;
+  readonly uci: string;
+}
+
 export function checkReviewQuestion(
   state: ReviewQuestionState,
   request: ReviewQuestionAction,
+  recordedMove?: RecordedReviewMove,
 ): ReviewQuestionState | undefined {
+  if (request.action === "explain-move")
+    return explainReviewMove(state, recordedMove);
   if (request.action === "clarify-knight")
     return {
       ...answer(state, "Which knight? Select it or say its square."),
@@ -87,6 +106,103 @@ export function checkReviewQuestion(
     showEvidence: checked.evidence !== undefined,
     selected: undefined,
   };
+}
+
+function explainReviewMove(
+  state: ReviewQuestionState,
+  recorded?: RecordedReviewMove,
+): ReviewQuestionState | undefined {
+  const move =
+    state.move ??
+    (recorded &&
+      new Chess(recorded.fenBefore)
+        .moves({ verbose: true })
+        .find(({ lan }) => lan === recorded.uci));
+  if (move?.after !== state.fen) return undefined;
+
+  const board = new Chess(state.fen);
+  const moveCue = { from: move.from, to: move.to, kind: "move" as const };
+  const result = (
+    copy: string,
+    squares: readonly Square[] = [move.to],
+    attack?: Square,
+  ) => ({
+    ...answer(state, copy),
+    evidence: {
+      squares,
+      arrows: attack
+        ? [moveCue, { from: move.to, to: attack, kind: "attack" as const }]
+        : [moveCue],
+    },
+    showEvidence: true,
+  });
+
+  if (board.isCheckmate()) return result(`${move.san} is checkmate.`);
+  if (board.isStalemate())
+    return result(
+      `${move.san} leaves ${sideName(board.turn())} with no legal move and no check, so the game is drawn.`,
+    );
+
+  if (move.piece === "r" && !move.from.startsWith(move.to.charAt(0))) {
+    const file = move.to.charAt(0);
+    const squares = SQUARES.filter((square) => square.startsWith(file));
+    const pawns = squares.filter((square) => board.get(square)?.type === "p");
+    if (pawns.length === 0) {
+      const farEnd = squareAt(fileOf(move.to), rankOf(move.to) < 4 ? 7 : 0);
+      const clear =
+        farEnd && board.attackers(farEnd, move.color).includes(move.to)
+          ? farEnd
+          : undefined;
+      return result(
+        `${move.san} puts the rook on the open ${file}-file. Neither side has a pawn there${clear ? `, and the rook has a clear line to ${clear}` : ""}.`,
+        squares,
+        clear,
+      );
+    }
+    if (pawns.every((square) => board.get(square)?.color !== move.color)) {
+      const attackedPawn = pawns.find((square) =>
+        board.attackers(square, move.color).includes(move.to),
+      );
+      return result(
+        `${move.san} puts the rook on a half-open ${file}-file. ${sideName(board.turn())} still has ${pawns.length === 1 ? "a pawn" : "pawns"} on ${joinedAnd(pawns)}${attackedPawn ? `, and the rook attacks ${attackedPawn}` : ""}.`,
+        squares,
+        attackedPawn,
+      );
+    }
+  }
+
+  if (move.captured) {
+    const capture = move.isEnPassant()
+      ? SQUARES.find(
+          (square) => square === move.to.charAt(0) + move.from.charAt(1),
+        )
+      : move.to;
+    return result(
+      `${move.san} captures the ${PIECE_NAME[move.captured]}${capture ? ` on ${capture}` : ""}${board.isCheck() ? " and gives check" : ""}.`,
+      capture && capture !== move.to ? [capture, move.to] : [move.to],
+    );
+  }
+  if (board.isCheck()) return result(`${move.san} puts the king in check.`);
+
+  const before = new Chess(move.before);
+  const uncoveredTargets = piecesOf(board, board.turn()).filter(
+    (piece) =>
+      board.attackers(piece.square, move.color).includes(move.to) &&
+      !before.attackers(piece.square, move.color).includes(move.from),
+  );
+  const [target] = uncoveredTargets.toSorted(
+    (a, b) => PIECE_VALUE[b.type] - PIECE_VALUE[a.type],
+  );
+  if (target)
+    return result(
+      `${move.san} attacks the ${PIECE_NAME[target.type]} on ${target.square} from ${move.to}.`,
+      [move.to, target.square],
+      target.square,
+    );
+
+  return result(
+    `${move.san} moves the ${PIECE_NAME[move.piece]} to ${move.to}. Comparing it with another move would show what each move achieves.`,
+  );
 }
 
 function alignmentEvidence(
