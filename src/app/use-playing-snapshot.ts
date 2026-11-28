@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { useEffect, useRef, useState } from "react";
 import type { PlayerHistory } from "../infrastructure/persistence/player-history";
 import type { CompletedGameAnalysis } from "../application/analyze-game/analyze-completed-game";
@@ -10,7 +11,39 @@ import {
 } from "../domain/curriculum/playing-snapshot";
 import { detectOnDeviceCapability } from "../infrastructure/ai/on-device-capability";
 import { ANALYSIS_VERSION } from "./adaptive-profile";
-import { deriveGame } from "../infrastructure/snapshot/derive-game";
+import {
+  deriveGame,
+  deriveUnits,
+} from "../infrastructure/snapshot/derive-game";
+import { BOARD_UNIT_MODEL } from "../infrastructure/models/board-unit-model-asset";
+import {
+  boardSequence,
+  type BoardUnitPrediction,
+} from "../domain/curriculum/board-unit-model";
+
+const storedPrediction = z.object({
+  unitId: z.string().min(1),
+  probability: z.number().min(0).max(1),
+});
+
+// The board model's answer for a line, kept on the device: a cache only.
+function storedUnit(key: string): BoardUnitPrediction | undefined {
+  try {
+    return storedPrediction.safeParse(
+      JSON.parse(localStorage.getItem(key) ?? "null"),
+    ).data;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeUnit(key: string, unit: BoardUnitPrediction): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(unit));
+  } catch {
+    // Storage is a cache only.
+  }
+}
 
 export type SnapshotState =
   | { status: "checking" }
@@ -119,7 +152,20 @@ export function usePlayingSnapshot(
         newGames.push({ key, start, end: newMoves.length });
         checked++;
       }
-      for (const game of eligible) {
+      // Today shows a moment from the newest games, so those are read first
+      // and published at once; the rest follow, at most once a second.
+      let published = 0;
+      const publishSoon = () => {
+        if (published > 0 && Date.now() - published < 1_000) return;
+        published = Date.now();
+        publish();
+      };
+      const playedAt = (game: GameRecord) =>
+        Date.parse(game.completedAt ?? "") || 0;
+      const newestFirst = eligible.toSorted(
+        (a, b) => playedAt(b) - playedAt(a),
+      );
+      for (const game of newestFirst) {
         const cached = observations.current.get(keyFor(game));
         if (cached !== undefined) {
           existingMoves.push(...cached);
@@ -132,6 +178,7 @@ export function usePlayingSnapshot(
         else if (record.value !== null) {
           await collect(game, record.value);
           if (!isCurrent()) return;
+          publishSoon();
         } else missing.push(game);
       }
       publish();
@@ -183,6 +230,49 @@ export function usePlayingSnapshot(
           // A verified mate remains playable even without a model label.
         }
       }
+      // The board model's units come last, a game at a time in the worker:
+      // they only refine the practice recommendation. Predictions are kept
+      // on the device, so a reopened panel never runs the model again.
+      for (const { start, end } of newGames) {
+        if (!isCurrent()) return;
+        const items = newMoves.slice(start, end).flatMap((entry, offset) => {
+          if (entry.drill.mateInOne || entry.drill.backRank) return [];
+          if (entry.drill.predictedUnit) return [];
+          const { fen, verification } = entry.drill.exercise;
+          const fens = boardSequence(fen, verification.principalVariation);
+          if (!fens) return [];
+          const storeKey = history.key(
+            JSON.stringify([BOARD_UNIT_MODEL, fens]),
+          );
+          return [
+            {
+              index: start + offset,
+              storeKey,
+              fens,
+              drill: entry.drill,
+              known: storedUnit(storeKey),
+            },
+          ];
+        });
+        if (items.length === 0) continue;
+        const units = await deriveUnits(items);
+        if (!isCurrent()) return;
+        for (const [at, item] of items.entries()) {
+          const top = units[at];
+          const entry = newMoves[item.index];
+          if (!top || !entry) continue;
+          if (!item.known) storeUnit(item.storeKey, top);
+          newMoves[item.index] = {
+            ...entry,
+            drill: {
+              ...entry.drill,
+              predictedUnit: { ...top, model: BOARD_UNIT_MODEL },
+            },
+          };
+        }
+        publishSoon();
+      }
+      publish();
       if (!isCurrent()) return;
       for (const { key, start, end } of newGames)
         observations.current.set(key, newMoves.slice(start, end));
