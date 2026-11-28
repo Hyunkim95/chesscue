@@ -2092,6 +2092,11 @@ function PlayerApp({
                 await import("../infrastructure/ai/review-question-gemini");
               return interpretReviewQuestion(context, signal);
             }}
+            selectComparisonTeaching={async (question, options, signal) => {
+              const { selectComparisonTeaching } =
+                await import("../infrastructure/ai/review-question-gemini");
+              return selectComparisonTeaching(question, options, signal);
+            }}
             compareMoves={async (move, alternativeUci, signal) => {
               const { compareReviewMoves } =
                 await import("../application/analyze-game/compare-review-moves");

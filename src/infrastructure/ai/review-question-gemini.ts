@@ -1,4 +1,5 @@
 import { SQUARES } from "chess.js";
+import type { SelectComparisonTeaching } from "../../application/analyze-game/compare-review-moves";
 import { z } from "zod";
 
 import {
@@ -145,4 +146,40 @@ export const interpretReviewQuestion: InterpretReviewQuestion = async (
     // An invalid reply leaves the local answer in place.
   }
   return undefined;
+};
+
+const comparisonFocus = z.enum(["stronger-line", "weaker-line"]);
+const focusResponse = z.object({ focus: comparisonFocus }).strict();
+
+export const selectComparisonTeaching: SelectComparisonTeaching = async (
+  question,
+  teachingOptions,
+  signal,
+) => {
+  if (signal.aborted) return undefined;
+  const model = cloudGemini({
+    model: FLASH_ROUTER_MODEL,
+    where: "only-in-cloud",
+    system: `You are Rook, a chess teacher. Both option explanations are already checked on the board. Choose the explanation that answers the player's question. If they ask what their move allowed, choose the weaker-line explanation. If they ask what the stronger move achieves, choose the stronger-line explanation. Return only the focus.`,
+    schema: {
+      type: "object",
+      properties: { focus: { type: "string", enum: comparisonFocus.options } },
+      required: ["focus"],
+      additionalProperties: false,
+    },
+    thinkingLevel: "LOW",
+    maxOutputTokens: 256,
+    timeoutMs: 4_000,
+  });
+  const text = await model?.generate(
+    JSON.stringify({ question, teachingOptions }),
+    signal,
+  );
+  if (text === undefined) return undefined;
+  try {
+    const parsed = focusResponse.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data.focus : undefined;
+  } catch {
+    return undefined;
+  }
 };

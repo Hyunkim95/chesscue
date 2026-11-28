@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   CompareReviewMoves,
   ReviewMoveComparison,
+  SelectComparisonTeaching,
 } from "../../application/analyze-game/compare-review-moves";
 import { reviewRepetitionCount } from "../../domain/analysis/review-repetition";
 import { buildGameReplay } from "../../domain/analysis/replay-game";
@@ -87,6 +88,7 @@ export function GameWatchScreen({
   onTry,
   interpretQuestion,
   compareMoves,
+  selectComparisonTeaching,
   onAnalyze,
 }: {
   readonly game: GameRecord;
@@ -99,6 +101,7 @@ export function GameWatchScreen({
   readonly resume?: WatchResume | undefined;
   readonly interpretQuestion?: InterpretReviewQuestion | undefined;
   readonly compareMoves?: CompareReviewMoves | undefined;
+  readonly selectComparisonTeaching?: SelectComparisonTeaching | undefined;
   readonly onTry: (ply: number) => void;
   // Opens the next-move tool on the position shown.
   readonly onAnalyze?: (fen: string, ply: number) => void;
@@ -419,6 +422,23 @@ export function GameWatchScreen({
         ? await compareMoves?.(first, second, signal).catch(() => undefined)
         : undefined;
     if (!isCurrent()) return;
+
+    const focus =
+      compared && compared.teachingOptions.length > 1 && !signal.aborted
+        ? await selectComparisonTeaching?.(
+            text,
+            compared.teachingOptions,
+            signal,
+          ).catch(() => undefined)
+        : undefined;
+    if (!isCurrent()) return;
+    const teaching = compared?.teachingOptions.find(
+      (option) => option.focus === focus,
+    );
+    const taught =
+      compared && teaching
+        ? { ...compared, summary: teaching.explanation }
+        : compared;
     request.current = undefined;
     setReadingQuestion(false);
 
@@ -428,13 +448,13 @@ export function GameWatchScreen({
           ...position,
           concept: undefined,
           answer:
-            compared?.summary ??
+            taught?.summary ??
             "I couldn’t verify both moves from the same position. The replay is ready to continue.",
           evidence: undefined,
           showEvidence: false,
         },
         question: text,
-        comparison: compared,
+        comparison: taught,
         comparisonOrigin: compared ? { position, question: text } : undefined,
         understood: compared ? "Gemini Flash understood" : undefined,
       });

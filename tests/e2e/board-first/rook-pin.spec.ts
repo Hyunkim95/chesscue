@@ -560,7 +560,12 @@ test("Rook explains and shows the later payoff of a checked fork", async ({
   let followUp = "";
   await page.route("**/*:generateContent*", async (route) => {
     const body = route.request().postData() ?? "";
-    if (body.includes("what did the fork win")) {
+    if (body.includes("teachingOptions")) {
+      await modelReply(route, {
+        focus: "unverified",
+        explanation: "The king can move like a rook.",
+      });
+    } else if (body.includes("what did the fork win")) {
       followUp = body;
       await modelReply(route, {
         action: "show-comparison-step",
@@ -595,6 +600,9 @@ test("Rook explains and shows the later payoff of a checked fork", async ({
   );
   await expect(page.locator(".rook-bubble__text")).not.toContainText(
     "points of material",
+  );
+  await expect(page.locator(".rook-bubble__text")).not.toContainText(
+    "The king can move like a rook.",
   );
   await expect(
     page.getByRole("gridcell", { name: /^White knight on a7/ }),
@@ -857,4 +865,46 @@ test("Rook brings the player back to the exact preview after a comparison follow
   await expect(
     page.getByRole("grid", { name: /after 5 moves.*Black to move/ }),
   ).toBeVisible();
+});
+
+test("Rook focuses on the checked reply that answers the player's comparison question", async ({
+  page,
+}) => {
+  let teachingRequest = "";
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("teachingOptions")) {
+      teachingRequest = body;
+      await modelReply(route, { focus: "weaker-line" });
+    } else if (body.includes("what goes wrong after Na7")) {
+      await modelReply(route, {
+        action: "compare-move",
+        alternativeUci: "b5c7",
+      });
+    } else {
+      await route.abort();
+    }
+  });
+  await openReview(
+    page,
+    '[White "Demo White"]\n[Black "Demo Black"]\n[SetUp "1"]\n[FEN "r3k3/7p/8/1N6/8/8/4P3/4K3 w - - 0 1"]\n[Result "1/2-1/2"]\n\n1. Na7 Rxa7 1/2-1/2',
+    1,
+    "White",
+  );
+  await ask(page, "Please show what goes wrong after Na7, compared with Nc7+.");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /After Na7.*Rxa7.*knight/i,
+    { timeout: 20_000 },
+  );
+  await expect(page.locator(".rook-bubble__text")).not.toContainText(
+    "points of material",
+  );
+  expect(teachingRequest).toContain("weaker-line");
+  expect(teachingRequest).toContain("stronger-line");
+  expect(teachingRequest).toContain("Nxa8");
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on a7/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "See Nc7+" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "See Na7" })).toBeVisible();
 });

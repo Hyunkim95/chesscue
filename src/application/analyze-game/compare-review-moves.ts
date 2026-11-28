@@ -4,7 +4,10 @@ import {
   lineStoryboard,
   type StoryFrame,
 } from "../../domain/analysis/line-storyboard";
-import { explainMissedLine } from "../../domain/analysis/explain-miss";
+import {
+  explainAllowedLine,
+  explainMissedLine,
+} from "../../domain/analysis/explain-miss";
 import { REVIEW_MOVE_TOLERANCE_CP } from "../../domain/analysis/review-training";
 import type { AnalysisCandidate, AnalysisEngine } from "./analysis-engine";
 
@@ -17,10 +20,22 @@ export interface CheckedReviewLine {
   readonly frames: readonly StoryFrame[];
 }
 
+export interface ComparisonTeachingOption {
+  readonly focus: "stronger-line" | "weaker-line";
+  readonly explanation: string;
+}
+
+export type SelectComparisonTeaching = (
+  question: string,
+  options: readonly ComparisonTeachingOption[],
+  signal: AbortSignal,
+) => Promise<ComparisonTeachingOption["focus"] | undefined>;
+
 export interface ReviewMoveComparison {
   readonly played: CheckedReviewLine;
   readonly alternative: CheckedReviewLine;
   readonly summary: string;
+  readonly teachingOptions: readonly ComparisonTeachingOption[];
 }
 
 export type CompareReviewMoves = (
@@ -144,6 +159,7 @@ export async function compareReviewMoves(
     playedScore.evaluationCpFromSideToMove;
   const similar = Math.abs(gap) <= REVIEW_MOVE_TOLERANCE_CP;
   const stronger = gap > 0 ? alternative : played;
+  const weaker = gap > 0 ? played : alternative;
   const verdict = similar
     ? "Stockfish scored the two moves similarly."
     : `Stockfish preferred ${stronger.san}.`;
@@ -155,9 +171,26 @@ export async function compareReviewMoves(
           line: stronger.frames.map(({ moveUci }) => moveUci),
         });
 
+  const payoff = tactic?.focusText ?? tactic?.text;
+  const refutation =
+    !similar && viewer === move.color && payoff
+      ? explainAllowedLine({
+          fen: root,
+          line: weaker.frames.map(({ moveUci }) => moveUci),
+        })
+      : undefined;
+  const missed = refutation?.focusText ?? refutation?.text;
+  const teachingOptions: readonly ComparisonTeachingOption[] =
+    payoff && missed
+      ? [
+          { focus: "stronger-line", explanation: payoff },
+          { focus: "weaker-line", explanation: missed },
+        ]
+      : [];
   return {
     played,
     alternative,
+    teachingOptions,
     summary:
       played.terminal && alternative.terminal
         ? ends

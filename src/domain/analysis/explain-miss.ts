@@ -856,7 +856,13 @@ export function explainAllowedLine(input: {
           ),
         }
       : reading.setup;
-  return { text: [replySentence(played, firstMove, setup), ...rest].join(" ") };
+  const replyText = replySentence(played, firstMove, setup);
+  return {
+    text: [replyText, ...rest].join(" "),
+    ...(!reading.mated && setup.kind === "capture-free" && rest.length === 1
+      ? { focusText: replyText }
+      : {}),
+  };
 }
 
 // A defended piece taken by one worth at least two points less: the
