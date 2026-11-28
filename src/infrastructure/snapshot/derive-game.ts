@@ -9,7 +9,9 @@ import { tacticMemo } from "../../domain/analysis/explain-miss";
 import {
   observedGameMoves,
   type ObservedMove,
+  type VerifiedGameDrill,
 } from "../../domain/curriculum/game-drill";
+import type { BoardUnitPrediction } from "../../domain/curriculum/board-unit-model";
 import { unitMemo } from "../../domain/curriculum/recommend-unit";
 import type { GameRecord } from "../../domain/game/types";
 
@@ -40,17 +42,27 @@ const fact = z.custom<DangerFact>(
     "text" in value &&
     typeof value.text === "string",
 );
+const memos = z.object({
+  tactic: z.array(
+    z.tuple([z.string(), z.enum(["mate", "material"]).optional()]),
+  ),
+  unit: z.array(z.tuple([z.string(), z.string()])),
+  danger: z.array(z.tuple([z.string(), z.array(fact).optional()])),
+});
+const prediction = z.object({
+  unitId: z.string().min(1),
+  probability: z.number().min(0).max(1),
+});
+const unitsReply = z.object({
+  id: z.number().int(),
+  units: z.array(prediction.nullable()),
+  memos,
+});
 const reply = (gameId: string) =>
   z.object({
     id: z.number().int(),
     moves: z.array(observed(gameId)),
-    memos: z.object({
-      tactic: z.array(
-        z.tuple([z.string(), z.enum(["mate", "material"]).optional()]),
-      ),
-      unit: z.array(z.tuple([z.string(), z.string()])),
-      danger: z.array(z.tuple([z.string(), z.array(fact).optional()])),
-    }),
+    memos,
   });
 
 let worker: Worker | undefined;
@@ -99,13 +111,43 @@ export async function deriveGame(
   const id = (next += 1);
   const data = await new Promise<unknown>((resolve) => {
     waiting.set(id, { gameId: game.id, done: resolve });
-    target.postMessage({ id, game, analysis });
+    target.postMessage({ kind: "moments", id, game, analysis });
   });
   const parsed = reply(game.id).safeParse(data);
   if (!parsed.success) return observedGameMoves(game, analysis);
-  const { tactic, unit, danger } = parsed.data.memos;
+  prime(parsed.data.memos);
+  return parsed.data.moves;
+}
+
+function prime({ tactic, unit, danger }: z.infer<typeof memos>) {
   tacticMemo.prime(tactic.map(([key, kind]) => [key, kind] as const));
   unitMemo.prime(unit);
   dangerMemo.prime(danger.map(([fen, facts]) => [fen, facts] as const));
-  return parsed.data.moves;
+}
+
+export interface UnitItem {
+  readonly fens: readonly string[];
+  readonly drill: VerifiedGameDrill;
+  readonly known?: BoardUnitPrediction | undefined;
+}
+
+// The board model's unit for each drill, in the worker: a known prediction
+// only warms the screens' readings, the rest run the model. undefined for a
+// drill the model has no answer for, or when no worker is available (the
+// classifier fallback in unitForDrill then applies).
+export async function deriveUnits(
+  items: readonly UnitItem[],
+): Promise<readonly (BoardUnitPrediction | undefined)[]> {
+  const target = snapshotWorker();
+  if (!target || items.length === 0) return items.map(({ known }) => known);
+  const id = (next += 1);
+  const data = await new Promise<unknown>((resolve) => {
+    waiting.set(id, { gameId: "", done: resolve });
+    target.postMessage({ kind: "units", id, items });
+  });
+  const parsed = unitsReply.safeParse(data);
+  if (!parsed.success || parsed.data.units.length !== items.length)
+    return items.map(({ known }) => known);
+  prime(parsed.data.memos);
+  return parsed.data.units.map((unit) => unit ?? undefined);
 }

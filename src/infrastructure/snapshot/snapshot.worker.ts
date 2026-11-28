@@ -2,80 +2,92 @@ import { z } from "zod";
 
 import { dangerFacts, dangerMemo } from "../../domain/analysis/danger-facts";
 import { tacticKind, tacticMemo } from "../../domain/analysis/explain-miss";
-import {
-  boardSequence,
-  predictBoardUnits,
-} from "../../domain/curriculum/board-unit-model";
+import { predictBoardUnits } from "../../domain/curriculum/board-unit-model";
 import {
   observedGameMoves,
-  type ObservedMove,
+  type VerifiedGameDrill,
 } from "../../domain/curriculum/game-drill";
 import { unitForDrill, unitMemo } from "../../domain/curriculum/recommend-unit";
 import type { CompletedGameAnalysis } from "../../application/analyze-game/analyze-completed-game";
 import type { GameRecord } from "../../domain/game/types";
-import { loadBoardUnitModel } from "../models/board-unit-model-asset";
+import {
+  BOARD_UNIT_MODEL,
+  loadBoardUnitModel,
+} from "../models/board-unit-model-asset";
 
-// Reads an analysed game's moments off the main thread: the checked lines,
-// the board model's unit, and the readings the screens ask for. The page
-// primes its memos with what this worker learned (SLO-014).
-const request = z.object({
-  id: z.number().int(),
-  game: z.custom<GameRecord>(
-    (value) =>
-      typeof value === "object" &&
-      value !== null &&
-      "id" in value &&
-      typeof value.id === "string",
-  ),
-  analysis: z.custom<CompletedGameAnalysis>(
-    (value) =>
-      typeof value === "object" &&
-      value !== null &&
-      "facts" in value &&
-      Array.isArray(value.facts) &&
-      "moments" in value &&
-      Array.isArray(value.moments),
-  ),
+// Reads analysed games off the main thread (SLO-014), in two jobs. "moments"
+// is quick and lets Today show a position at once; "units" runs the board
+// model, about 3.5 s a game on a slow device, afterwards. Both send back the
+// readings the screens ask for, which the page primes its memos with.
+const object = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+const request = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("moments"),
+    id: z.number().int(),
+    game: z.custom<GameRecord>(
+      (value) => object(value) && typeof value.id === "string",
+    ),
+    analysis: z.custom<CompletedGameAnalysis>(
+      (value) =>
+        object(value) &&
+        Array.isArray(value.facts) &&
+        Array.isArray(value.moments),
+    ),
+  }),
+  z.object({
+    kind: z.literal("units"),
+    id: z.number().int(),
+    items: z.array(
+      z.object({
+        fens: z.array(z.string()).max(16),
+        drill: z.custom<VerifiedGameDrill>(
+          (value) => object(value) && object(value.exercise),
+        ),
+        // A prediction the page already had: no model run is needed.
+        known: z
+          .object({
+            unitId: z.string().min(1),
+            probability: z.number().min(0).max(1),
+          })
+          .optional(),
+      }),
+    ),
+  }),
+]);
+
+const drainMemos = () => ({
+  tactic: tacticMemo.drain(),
+  unit: unitMemo.drain(),
+  danger: dangerMemo.drain(),
 });
-
-async function withUnits(moves: ObservedMove[]): Promise<ObservedMove[]> {
-  const model = await loadBoardUnitModel();
-  if (!model) return moves;
-  return moves.map((entry) => {
-    if (entry.drill.mateInOne || entry.drill.backRank) return entry;
-    const { fen, verification } = entry.drill.exercise;
-    const fens = boardSequence(fen, verification.principalVariation);
-    const top = fens ? predictBoardUnits(model, fens)[0] : undefined;
-    return top
-      ? {
-          ...entry,
-          drill: {
-            ...entry.drill,
-            predictedUnit: { ...top, model: model.name },
-          },
-        }
-      : entry;
-  });
-}
 
 self.onmessage = async (event: MessageEvent<unknown>) => {
   const parsed = request.safeParse(event.data);
   if (!parsed.success) return;
-  const { id, game, analysis } = parsed.data;
-  const moves = await withUnits(observedGameMoves(game, analysis));
-  for (const { drill } of moves) {
-    const { fen, verification } = drill.exercise;
-    tacticKind(fen, verification.principalVariation);
-    dangerFacts(fen);
-    unitForDrill(drill);
+  const message = parsed.data;
+  if (message.kind === "moments") {
+    const moves = observedGameMoves(message.game, message.analysis);
+    for (const { drill } of moves) {
+      const { fen, verification } = drill.exercise;
+      tacticKind(fen, verification.principalVariation);
+      dangerFacts(fen);
+      unitForDrill(drill);
+    }
+    self.postMessage({ id: message.id, moves, memos: drainMemos() });
+    return;
   }
-  self.postMessage({
-    id,
-    moves,
-    memos: {
-      tactic: tacticMemo.drain(),
-      unit: unitMemo.drain(),
-      danger: dangerMemo.drain(),
-    },
+  const needed = message.items.some(({ known }) => known === undefined);
+  const model = needed ? await loadBoardUnitModel() : undefined;
+  const units = message.items.map(({ fens, drill, known }) => {
+    const top =
+      known ?? (model ? predictBoardUnits(model, fens)[0] : undefined);
+    if (top)
+      unitForDrill({
+        ...drill,
+        predictedUnit: { ...top, model: BOARD_UNIT_MODEL },
+      });
+    return top ?? null;
   });
+  self.postMessage({ id: message.id, units, memos: drainMemos() });
 };
