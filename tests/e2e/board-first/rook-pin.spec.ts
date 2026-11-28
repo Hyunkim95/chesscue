@@ -653,3 +653,51 @@ test("Rook checks repetition across the saved game and a temporary move", async 
     page.getByRole("grid", { name: /after 7 moves.*Black to move/ }),
   ).toBeVisible();
 });
+
+test("Rook teaches a general chess concept and its near-miss without moving the replay", async ({
+  page,
+}) => {
+  let followUp = "";
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("How can I tell those two apart")) {
+      followUp = body;
+      await modelReply(route, {
+        action: "describe-concept",
+        concept: "half-open-file",
+        view: "contrast",
+      });
+    } else if (body.includes("heard someone say a file is half open")) {
+      await modelReply(route, {
+        action: "describe-concept",
+        concept: "half-open-file",
+        view: "definition",
+      });
+    } else {
+      await route.abort();
+    }
+  });
+  await openReview(page);
+  await ask(
+    page,
+    "I heard someone say a file is half open. What does that mean?",
+  );
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /half-open.*none of your pawns.*opponent.*pawn/i,
+    { timeout: 10_000 },
+  );
+  await expect(
+    page.getByRole("grid", { name: /after 5 moves.*Black to move/ }),
+  ).toBeVisible();
+
+  await ask(page, "How can I tell those two apart?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /open file.*no pawns from either side.*half-open.*opposing pawns.*none of yours/i,
+  );
+  expect(followUp).toContain("referencedConcept");
+  expect(followUp).toContain("half-open-file");
+  await expect(
+    page.getByRole("grid", { name: /after 5 moves.*Black to move/ }),
+  ).toBeVisible();
+  await expect(page.getByText("Preview · not played")).toHaveCount(0);
+});

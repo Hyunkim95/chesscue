@@ -14,6 +14,12 @@ import {
   squareAt,
 } from "./board-relations";
 import type { BoardArrow } from "./board-move-cues";
+import {
+  definitionConcept,
+  REVIEW_CONCEPTS,
+  type ReviewConcept,
+  type ReviewConceptView,
+} from "./review-concepts";
 import { checkCaptureClaim } from "./review-capture-claim";
 
 export const sideName = (color: "w" | "b") =>
@@ -23,6 +29,7 @@ export interface ReviewQuestionState {
   readonly fen: string;
   readonly move?: Move | undefined;
   readonly previewMoves?: readonly Move[] | undefined;
+  readonly concept?: ReviewConcept | undefined;
   readonly selected?: Square | undefined;
   readonly knight?: Square | undefined;
   readonly awaitingKnight?: "pin" | "leave" | undefined;
@@ -56,6 +63,7 @@ export interface ReviewQuestionContext {
     | { readonly text: string; readonly answer: string }
     | undefined;
   readonly referencedKnight: Square | undefined;
+  readonly referencedConcept?: ReviewConcept | undefined;
   readonly comparisonSteps?:
     | readonly {
         readonly branch: "played" | "alternative";
@@ -75,6 +83,11 @@ export type ReviewBoardCheck =
   | { readonly action: "clarify-knight" }
   | { readonly action: "clarify-capture" }
   | { readonly action: "explain-move" }
+  | {
+      readonly action: "describe-concept";
+      readonly concept: ReviewConcept;
+      readonly view: ReviewConceptView;
+    }
   | {
       readonly action: "inspect-capture";
       readonly target: Square;
@@ -111,6 +124,7 @@ function answer(state: ReviewQuestionState, copy: string): ReviewQuestionState {
   return {
     ...state,
     answer: copy,
+    concept: undefined,
     awaitingKnight: undefined,
     evidence: undefined,
     showEvidence: false,
@@ -134,6 +148,12 @@ export function checkReviewQuestion(
       state,
       "Which piece would you like to take? Select it or name its square.",
     );
+  if (request.action === "describe-concept") {
+    return {
+      ...answer(state, REVIEW_CONCEPTS[request.concept][request.view]),
+      concept: request.concept,
+    };
+  }
   if (request.action === "inspect-capture") {
     const { text, squares, arrows } = checkCaptureClaim(
       new Chess(state.fen),
@@ -301,6 +321,7 @@ export function reviewVariation(
     ...state,
     fen: move.after,
     move,
+    concept: undefined,
     previewMoves: [
       ...(state.fen === move.before ? (state.previewMoves ?? []) : []),
       move,
@@ -353,10 +374,13 @@ export function answerReviewQuestion(
   )
     return { ...state, showEvidence: true };
 
-  if (/^(?:whats|what is|define) (?:an? )?outpost\b/.test(text))
-    return reply(
-      "An outpost is a square where a piece can settle without an enemy pawn driving it away. A knight often uses one.",
-    );
+  const concept = definitionConcept(text);
+  if (concept)
+    return checkReviewQuestion(state, {
+      action: "describe-concept",
+      concept,
+      view: "definition",
+    });
 
   if (
     /^(?:what if|try|play)\b/.test(text) ||

@@ -282,6 +282,7 @@ export function GameWatchScreen({
         shownMoves: shownMoves.map(({ lan, san }) => ({ uci: lan, san })),
         selectedSquare: position.selected,
         referencedKnight: position.knight,
+        referencedConcept: position.concept,
         comparisonSteps: comparison
           ? (["played", "alternative"] as const).flatMap((branch) =>
               comparison[branch].frames.map(({ caption, moveUci }, index) => ({
@@ -330,6 +331,7 @@ export function GameWatchScreen({
         ...discussion,
         position: {
           ...position,
+          concept: undefined,
           answer:
             count === undefined
               ? "I couldn't check the move history for this position."
@@ -368,6 +370,7 @@ export function GameWatchScreen({
       setDiscussion({
         position: {
           ...position,
+          concept: undefined,
           answer:
             compared?.summary ??
             "I couldn’t verify both moves from the same position. The replay is ready to continue.",

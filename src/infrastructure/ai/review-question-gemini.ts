@@ -1,6 +1,11 @@
 import { SQUARES } from "chess.js";
 import { z } from "zod";
 
+import {
+  REVIEW_CONCEPT_IDS,
+  REVIEW_CONCEPT_VIEWS,
+  REVIEW_CONCEPTS,
+} from "../../domain/analysis/review-concepts";
 import type { InterpretReviewQuestion } from "../../domain/analysis/review-question";
 import { cloudGemini } from "./cloud-gemini";
 import { FLASH_ROUTER_MODEL } from "./question-routers";
@@ -14,6 +19,7 @@ When the player asks which moves to play on the board shown, or asks why a parti
 If the player wants to check whether a capture is legal or can be recaptured, choose inspect-capture. Use target for the square of the piece to be taken and from only when the player identifies the capturing piece. Use the selected square when "this piece" clearly refers to it. The app will check legal captures and replies. If the target square remains ambiguous, return clarify-capture.
 If comparisonSteps is present and the player asks to see a specific point in that checked comparison, return show-comparison-step with its branch and step. Choose an actual step from the supplied list whose SAN or caption demonstrates what they asked about.
 For a question about repeated positions or threefold repetition in the game or variation shown, return inspect-repetition. The app will use the saved move history and the current variation to check it.
+For a general chess term or technique rather than a claim about the position shown, return describe-concept with a supported concept and view. The views are definition, example, contrast with its nearest lookalike, or test to recognize it. Use referencedConcept for follow-ups referring to the idea just discussed. The concept aliases are ${JSON.stringify(REVIEW_CONCEPT_IDS.map((id) => ({ id, aliases: REVIEW_CONCEPTS[id].aliases })))}.
 Choose the check only. The app investigates the position, generates the answer and controls the board.`;
 
 const uci = z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/);
@@ -60,6 +66,13 @@ const output = z.discriminatedUnion("action", [
     })
     .strict(),
   z.object({ action: z.literal("inspect-repetition") }).strict(),
+  z
+    .object({
+      action: z.literal("describe-concept"),
+      concept: z.enum(REVIEW_CONCEPT_IDS),
+      view: z.enum(REVIEW_CONCEPT_VIEWS),
+    })
+    .strict(),
   z.object({ action: z.literal("unsupported") }).strict(),
 ]);
 
@@ -78,6 +91,7 @@ const schema = {
         "inspect-capture",
         "show-comparison-step",
         "inspect-repetition",
+        "describe-concept",
         "unsupported",
       ],
     },
@@ -90,6 +104,8 @@ const schema = {
     secondUci: { type: "string" },
     branch: { type: "string", enum: ["played", "alternative"] },
     step: { type: "integer", minimum: 1 },
+    concept: { type: "string", enum: REVIEW_CONCEPT_IDS },
+    view: { type: "string", enum: REVIEW_CONCEPT_VIEWS },
   },
   required: ["action"],
   additionalProperties: false,

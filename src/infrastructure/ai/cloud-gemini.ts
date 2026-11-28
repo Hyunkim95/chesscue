@@ -8,9 +8,9 @@ import {
 
 import { initializeFirebaseClient } from "../firebase/firebase-client";
 
-// Gemini through Firebase AI Logic on ChessCue's project, on the Gemini
-// Developer API's no-cost tier (owner decision, 28 November 2026). No player
-// key: a quota error or any failure falls back to code-written text.
+// Gemini through Firebase AI Logic and the Gemini Developer API on the
+// configured Firebase project. Pricing follows that project's billing plan.
+// A quota or provider failure leaves the checked local answer available.
 //
 // Two hybrid modes, each with a reason:
 // - "prefer-on-device" for understanding what the player typed or said:
@@ -32,7 +32,7 @@ export interface CloudGeminiOptions {
   readonly timeoutMs: number;
 }
 
-// "quota": the project's free tier is used up for now; "rejected": Firebase
+// "quota": the project reached a provider limit; "rejected": Firebase
 // refused the request (App Check or configuration); "failed": anything else,
 // including a timeout or an empty answer.
 export type CloudGeminiReply =
