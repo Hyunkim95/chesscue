@@ -1,5 +1,10 @@
 import { IMPORT_USERNAMES_KEY } from "../infrastructure/persistence/import-usernames";
 import { GameModeChoices } from "../features/play/GameModeChoices";
+import {
+  readSpokenMove,
+  type SpokenMoveReading,
+} from "../application/blindfold/read-spoken-move";
+import type { QuestionRouter } from "../application/route-question/question-router";
 import { TrainingAnalysisStatus } from "../features/progression/PlayingSnapshot";
 import type { Skill } from "../features/progression/SkillTree";
 import { usesExtensionGoogleSignIn } from "../infrastructure/firebase/extension-google";
@@ -368,6 +373,8 @@ const PLAY_MODE_KEY = "chesscue-active-play-mode";
 interface PlayEntry {
   readonly mode: TutorGameMode;
   readonly gameId?: GameId;
+  // An unrated game played with the board covered.
+  readonly blindfold?: boolean;
 }
 
 function restorePlayEntry(history: PlayerHistory): PlayEntry | null {
@@ -449,6 +456,24 @@ const readBoardPosition: AssessPosition = async (fen, signal) => {
     assessmentEngine.dispose();
   }
 };
+// Blindfold moves: code reads plain moves, and words code cannot read go to
+// Firebase AI Logic's hybrid reader (Gemini Nano on the device, the cloud
+// elsewhere). Loaded on demand, so cloud code stays off the first screen.
+let blindfoldReader: Promise<QuestionRouter | undefined> | undefined;
+async function readBlindfoldMove(
+  text: string,
+  fen: string,
+  signal: AbortSignal,
+): Promise<SpokenMoveReading> {
+  blindfoldReader ??= import("../infrastructure/ai/question-routers")
+    .then(({ createNanoQuestionRouter }) => createNanoQuestionRouter())
+    .catch(() => {
+      blindfoldReader = undefined;
+      return undefined;
+    });
+  return readSpokenMove({ text, fen, reader: await blindfoldReader, signal });
+}
+
 const firebaseConfiguration = loadFirebaseClientConfig();
 const runningAnalyses = new Map<
   string,
@@ -1589,8 +1614,17 @@ function PlayerApp({
     ],
   );
 
-  function openGame(mode: TutorGameMode) {
-    const entry = playEntry?.mode === mode ? playEntry : { mode };
+  // A finished blindfold game waits for "See the game", so the player first
+  // sees the revealed board and what read each move.
+  const [blindfoldDone, setBlindfoldDone] = useState<GameRecord | null>(null);
+
+  function openGame(mode: TutorGameMode, blindfold = false) {
+    const kept = playEntry?.mode === mode ? playEntry : { mode };
+    const entry: PlayEntry = {
+      mode: kept.mode,
+      ...(kept.gameId !== undefined && { gameId: kept.gameId }),
+      ...(blindfold && { blindfold: true }),
+    };
     rememberPlayEntry(entry);
     setPlayEntry(entry);
     setView("play");
@@ -2498,6 +2532,20 @@ function PlayerApp({
           compact={extensionPanel}
           noteScope={history.name}
           mode={playMode}
+          blindfold={
+            playEntry?.blindfold
+              ? {
+                  read: readBlindfoldMove,
+                  onSeeGame: blindfoldDone
+                    ? () => {
+                        const game = blindfoldDone;
+                        setBlindfoldDone(null);
+                        void handleCompletedTutorGame(game);
+                      }
+                    : undefined,
+                }
+              : undefined
+          }
           readyToStart={profileReady}
           placementCount={placementCount(ratings.at(-1))}
           resumeGameId={playEntry?.gameId}
@@ -2512,7 +2560,14 @@ function PlayerApp({
           focusTheme={profile.nextGame.focus}
           focusTitle={titleCase(profile.nextGame.focus)}
           focus={focus}
-          onGameCompleted={handleCompletedTutorGame}
+          onGameCompleted={
+            playEntry?.blindfold
+              ? (game) => {
+                  setBlindfoldDone(game);
+                  return Promise.resolve();
+                }
+              : handleCompletedTutorGame
+          }
           onChangeMode={() => {
             setView("play-mode");
           }}
@@ -2536,7 +2591,12 @@ function PlayerApp({
               activeMode={playMode}
               activeGameId={playEntry?.gameId}
               ready={profileReady}
-              onOpen={openGame}
+              onOpen={(mode) => {
+                openGame(mode);
+              }}
+              onBlindfold={() => {
+                openGame("coached", true);
+              }}
               onNextMove={() => {
                 setView("next-move");
               }}

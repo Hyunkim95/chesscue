@@ -14,6 +14,7 @@ export function GameModeChoices({
   ready,
   onOpen,
   onNextMove,
+  onBlindfold,
 }: {
   readonly repository: GameRepository;
   readonly activeMode: TutorGameMode;
@@ -22,6 +23,8 @@ export function GameModeChoices({
   readonly onOpen: (mode: TutorGameMode) => void;
   // The next-move tool: any position, outside every game.
   readonly onNextMove?: () => void;
+  // An unrated game with the board covered: say or type each move.
+  readonly onBlindfold?: () => void;
 }) {
   const [resumable, setResumable] = useState<readonly TutorGameMode[]>([]);
 
@@ -90,6 +93,21 @@ export function GameModeChoices({
         <span role="status">
           <LoadingText>Preparing your game…</LoadingText>
         </span>
+      )}
+      {onBlindfold && (
+        <button
+          type="button"
+          className="game-mode-choice game-mode-choice--blindfold"
+          aria-labelledby="mode-blindfold"
+          aria-describedby="mode-blindfold-description"
+          disabled={!ready}
+          onClick={onBlindfold}
+        >
+          <strong id="mode-blindfold">Blindfold</strong>
+          <span className="game-mode-copy" id="mode-blindfold-description">
+            Unrated · Say your moves
+          </span>
+        </button>
       )}
       {onNextMove && (
         <button

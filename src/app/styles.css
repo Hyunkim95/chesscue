@@ -175,6 +175,17 @@
 .game-mode-choice--coached::before {
   background-image: url("../assets/brand/rook.webp");
 }
+.game-mode-choice--blindfold::before {
+  content: "♘";
+  display: grid;
+  place-items: center;
+  color: var(--cue-gold);
+  font:
+    2.6rem / 1 "Arial Unicode MS",
+    "Segoe UI Symbol",
+    "Noto Sans Symbols 2",
+    serif;
+}
 .game-mode-choice--next-move::before {
   content: "♞";
   display: grid;
@@ -954,8 +965,35 @@ button {
 
 .chesscue-sidebar .game-mode-choices {
   flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(8rem, 1fr)) auto;
   gap: 0.65rem;
+}
+
+/* The two game cards span the panel; Blindfold and the Next move tool share
+   one compact row beneath them, so everything fits above the tabs. */
+.chesscue-sidebar
+  .game-mode-choices
+  > :not(.game-mode-choice--blindfold):not(.game-mode-choice--next-move) {
+  grid-column: 1 / -1;
+}
+
+.chesscue-sidebar
+  .game-mode-choices:not(:has(.game-mode-choice--blindfold))
+  .game-mode-choice--next-move {
+  grid-column: 1 / -1;
+}
+
+.chesscue-sidebar
+  .game-mode-choices:has(.game-mode-choice--blindfold)
+  :is(.game-mode-choice--blindfold, .game-mode-choice--next-move)
+  .game-mode-copy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .chesscue-sidebar .game-mode-choice {
@@ -1015,6 +1053,7 @@ button {
 
 /* The Next move tool is a tool, not a game mode: a compact row under the
    two game cards, so all three fit above the tabs. */
+.chesscue-sidebar .game-mode-choice.game-mode-choice--blindfold,
 .chesscue-sidebar .game-mode-choice.game-mode-choice--next-move {
   position: static;
   grid-template-columns: 2.5rem minmax(0, 1fr) auto;
@@ -1026,6 +1065,7 @@ button {
   text-align: left;
 }
 
+.chesscue-sidebar .game-mode-choice.game-mode-choice--blindfold::before,
 .chesscue-sidebar .game-mode-choice.game-mode-choice--next-move::before {
   grid-row: 1 / span 2;
   width: auto;
@@ -1034,6 +1074,7 @@ button {
   font-size: 1.9rem;
 }
 
+.chesscue-sidebar .game-mode-choice.game-mode-choice--blindfold strong,
 .chesscue-sidebar .game-mode-choice.game-mode-choice--next-move strong {
   font-size: 1.2rem;
 }
@@ -1887,4 +1928,46 @@ button.graphic-control {
   .next-move-page {
     padding-left: 220px;
   }
+}
+
+/* Side by side, the two tools are compact tiles: glyph and name, no chevron. */
+.chesscue-sidebar
+  .game-mode-choices:has(.game-mode-choice--blindfold)
+  .game-mode-choice:is(
+    .game-mode-choice--blindfold,
+    .game-mode-choice--next-move
+  ) {
+  grid-template-columns: auto auto;
+  justify-content: center;
+  column-gap: 0.45rem;
+  padding: 0.5rem 0.6rem;
+}
+
+.chesscue-sidebar
+  .game-mode-choices:has(.game-mode-choice--blindfold)
+  .game-mode-choice:is(
+    .game-mode-choice--blindfold,
+    .game-mode-choice--next-move
+  )::before {
+  font-size: 1.5rem;
+}
+
+.chesscue-sidebar
+  .game-mode-choices:has(.game-mode-choice--blindfold)
+  .game-mode-choice:is(
+    .game-mode-choice--blindfold,
+    .game-mode-choice--next-move
+  )
+  strong {
+  font-size: 1.05rem;
+  white-space: nowrap;
+}
+
+.chesscue-sidebar
+  .game-mode-choices:has(.game-mode-choice--blindfold)
+  .game-mode-choice:is(
+    .game-mode-choice--blindfold,
+    .game-mode-choice--next-move
+  )::after {
+  content: none;
 }

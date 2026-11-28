@@ -50,6 +50,8 @@ import { BoardBalance } from "../board/BoardBalance";
 import { pieceNames } from "../board/board-pieces";
 import { PromotionPiece } from "../board/PromotionPiece";
 import { RookChat } from "./RookChat";
+import { BlindfoldPanel } from "./BlindfoldPanel";
+import type { SpokenMoveReading } from "../../application/blindfold/read-spoken-move";
 import { BusyLabel } from "../../shared/ui/primitives";
 import { RookLauncher } from "./RookLauncher";
 import {
@@ -101,6 +103,19 @@ export interface PlayGameScreenProps {
   readonly placementCount?: number | null;
   readonly noteScope?: string;
   readonly compact?: boolean;
+  // A blindfold game: the board is covered and moves are said or typed.
+  readonly blindfold?:
+    | {
+        readonly read: (
+          text: string,
+          fen: string,
+          signal: AbortSignal,
+        ) => Promise<SpokenMoveReading>;
+        // Opens the finished game's replay once the player has seen the
+        // revealed board.
+        readonly onSeeGame?: (() => void) | undefined;
+      }
+    | undefined;
 }
 
 export function PlayGameScreen({
@@ -125,6 +140,7 @@ export function PlayGameScreen({
   placementCount = null,
   compact = false,
   noteScope = "adaptive-chess-tutor",
+  blindfold,
 }: PlayGameScreenProps) {
   const [launch] = useState(() => ({ mode, resumeGameId }));
   const [session, setSession] = useState<PlaySession | null>(null);
@@ -483,14 +499,30 @@ export function PlayGameScreen({
       return;
     }
     setPromotionTo(null);
+    await commitMove({
+      from: selected,
+      to: square,
+      ...(promotion ? { promotion } : {}),
+    });
+  };
+
+  // Saves the player's move and asks the CPU to reply: from the board, or
+  // from a move said or typed in a blindfold game.
+  const commitMove = async (move: {
+    readonly from: Square;
+    readonly to: Square;
+    readonly promotion?: "q" | "r" | "b" | "n";
+  }) => {
+    if (
+      session?.state.phase !== "player-turn" ||
+      engineStatus !== "ready" ||
+      saving
+    )
+      return;
     const moved = await savingWhile("move", () =>
       acceptPlayerMove({
         session,
-        move: {
-          from: selected,
-          to: square,
-          ...(promotion ? { promotion } : {}),
-        },
+        move,
         now: now(),
         repository,
         completionObserver,
@@ -618,7 +650,8 @@ export function PlayGameScreen({
     coachNotesEnabled && coachNotes !== null && coachNotes.gameId === record?.id
       ? coachNotes.moments
       : [];
-  const showRook = currentMode === "coached" && record !== undefined;
+  const showRook =
+    currentMode === "coached" && record !== undefined && !blindfold;
   const latestCoachPly = notes.at(-1)?.ply ?? 0;
   const unreadRook =
     !coachNotesOpen &&
@@ -749,25 +782,32 @@ export function PlayGameScreen({
     <header className="play-header">
       <div>
         <p className="play-kicker" hidden={compact && currentMode === "rated"}>
-          {currentMode === "rated"
-            ? "Unassisted"
-            : currentMode === "coached"
-              ? "Coached game · Unrated"
-              : "Focus game"}
+          {blindfold
+            ? "Blindfold · Unrated"
+            : currentMode === "rated"
+              ? "Unassisted"
+              : currentMode === "coached"
+                ? "Coached game · Unrated"
+                : "Focus game"}
         </p>
         <h1>
-          {currentMode === "rated"
-            ? "Rated game"
-            : currentMode === "coached"
-              ? "Play with Rook"
-              : focusTitle}
+          {blindfold
+            ? "Blindfold game"
+            : currentMode === "rated"
+              ? "Rated game"
+              : currentMode === "coached"
+                ? "Play with Rook"
+                : focusTitle}
         </h1>
         {currentMode === "rated" && placementCount !== null && (
           <p className="play-focus">
             Placement game {placementCount + 1} of {PLACEMENT_GAMES}
           </p>
         )}
-        {currentMode !== "rated" && record?.coachJoinedAtPly === undefined ? (
+        {blindfold ? (
+          <p className="play-focus">Say or type each move</p>
+        ) : currentMode !== "rated" &&
+          record?.coachJoinedAtPly === undefined ? (
           <p className="play-focus">
             {currentMode === "coached"
               ? `Working on ${focusTitle.toLowerCase()}`
@@ -915,29 +955,60 @@ export function PlayGameScreen({
       <section className="game-layout" aria-label="Chess game">
         <div className="play-board-stage" ref={boardStage}>
           {!compact && boardMeta}
-          <ChessBoard
-            className="play-board"
-            fen={session?.state.fen}
-            label="Chess board, White side"
-            selectedSquare={selected}
-            hintSquares={coachHint?.squares}
-            focusSquares={
-              checkedPreview?.level === "move" || checkedPreview?.level === 2
-                ? [checkedPreview.move.from]
-                : []
-            }
-            moveCue={
-              checkedPreview?.level === "move"
-                ? { arrows: [moveArrow(checkedPreview.move)] }
-                : undefined
-            }
-            disabled={!active || promotionTo !== null}
-            onSquareSelect={(square) => {
-              void chooseSquare(square);
-            }}
-          />
-          {!compact && boardFeedback}
-          {(compact || (previewKey && analyzeCoachMove)) && (
+          {blindfold && session ? (
+            <BlindfoldPanel
+              fen={session.state.fen}
+              moves={session.state.moves}
+              canMove={
+                session.state.phase === "player-turn" &&
+                engineStatus === "ready" &&
+                !saving
+              }
+              finished={
+                session.state.phase === "completed" ||
+                session.state.phase === "resigned"
+              }
+              status={notice}
+              read={blindfold.read}
+              onSeeGame={blindfold.onSeeGame}
+              onPlay={(move) =>
+                commitMove({
+                  from: move.from,
+                  to: move.to,
+                  ...(move.promotion === "q" ||
+                  move.promotion === "r" ||
+                  move.promotion === "b" ||
+                  move.promotion === "n"
+                    ? { promotion: move.promotion }
+                    : {}),
+                })
+              }
+            />
+          ) : (
+            <ChessBoard
+              className="play-board"
+              fen={session?.state.fen}
+              label="Chess board, White side"
+              selectedSquare={selected}
+              hintSquares={coachHint?.squares}
+              focusSquares={
+                checkedPreview?.level === "move" || checkedPreview?.level === 2
+                  ? [checkedPreview.move.from]
+                  : []
+              }
+              moveCue={
+                checkedPreview?.level === "move"
+                  ? { arrows: [moveArrow(checkedPreview.move)] }
+                  : undefined
+              }
+              disabled={!active || promotionTo !== null}
+              onSquareSelect={(square) => {
+                void chooseSquare(square);
+              }}
+            />
+          )}
+          {!compact && !blindfold && boardFeedback}
+          {!blindfold && (compact || (previewKey && analyzeCoachMove)) && (
             <div className={compact ? undefined : "play-coach-hints"}>
               <div
                 className="board-action-row board-action-row--anchored"
@@ -1051,8 +1122,8 @@ export function PlayGameScreen({
           className="game-panel"
           aria-label="Game controls and move history"
         >
-          {compact && !showRook && boardFeedback}
-          {!compact && (
+          {compact && !showRook && !blindfold && boardFeedback}
+          {!compact && !blindfold && (
             <>
               {coachInvitation}
               {moveHistory}
