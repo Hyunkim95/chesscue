@@ -1,4 +1,4 @@
-import { Chess, type Move } from "chess.js";
+import { Chess, type Color, type Move } from "chess.js";
 
 import {
   lineStoryboard,
@@ -29,7 +29,11 @@ export type CompareReviewMoves = (
   signal: AbortSignal,
 ) => Promise<ReviewMoveComparison | undefined>;
 
-function checkedLine(root: string, candidate: AnalysisCandidate) {
+function checkedLine(
+  root: string,
+  candidate: AnalysisCandidate,
+  viewer: Color,
+) {
   const board = new Chess(root);
   const moves: Move[] = [];
   try {
@@ -44,7 +48,7 @@ function checkedLine(root: string, candidate: AnalysisCandidate) {
   }
   const [first] = moves;
   if (first?.lan !== candidate.uci) return undefined;
-  const story = lineStoryboard(root, candidate.principalVariation);
+  const story = lineStoryboard(root, candidate.principalVariation, viewer);
   const terminal =
     story.length === moves.length
       ? board.isCheckmate()
@@ -71,6 +75,7 @@ export async function compareReviewMoves(
   move: Move,
   proposed: string | undefined,
   signal: AbortSignal,
+  viewer = move.color,
 ): Promise<ReviewMoveComparison | undefined> {
   const cancelled = () => signal.aborted;
   const root = move.before;
@@ -123,8 +128,8 @@ export async function compareReviewMoves(
   )
     return undefined;
 
-  const played = checkedLine(root, playedScore);
-  const alternative = checkedLine(root, alternativeScore);
+  const played = checkedLine(root, playedScore, viewer);
+  const alternative = checkedLine(root, alternativeScore, viewer);
   if (!played || !alternative) return undefined;
 
   const describe = (line: NonNullable<ReturnType<typeof checkedLine>>) =>

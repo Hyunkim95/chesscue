@@ -133,7 +133,12 @@ export function GameWatchScreen({
     readonly question?: string | undefined;
     readonly understood?: string | undefined;
     readonly comparison?: ReviewMoveComparison | undefined;
-    readonly comparisonOrigin?: ReviewQuestionState | undefined;
+    readonly comparisonOrigin?:
+      | {
+          readonly position: ReviewQuestionState;
+          readonly question: string;
+        }
+      | undefined;
     readonly comparisonStep?:
       | {
           readonly side: "played" | "alternative";
@@ -231,6 +236,43 @@ export function GameWatchScreen({
     );
   }
 
+  function displayAnswer(
+    next: ReviewQuestionState,
+    question: string,
+    understood?: string,
+  ) {
+    setDiscussion((current) => {
+      const samePosition =
+        current?.position.fen === next.fen &&
+        current.position.previewMoves === next.previewMoves;
+      return {
+        ...(samePosition ? current : undefined),
+        position: next,
+        question,
+        understood,
+      };
+    });
+  }
+
+  function returnToComparison() {
+    const origin = discussion?.comparisonOrigin;
+    if (!comparison || !origin) return;
+    cancelQuestion();
+    setDiscussion({
+      ...discussion,
+      comparisonStep: undefined,
+      position: {
+        ...origin.position,
+        concept: undefined,
+        answer: comparison.summary,
+        evidence: undefined,
+        showEvidence: false,
+      },
+      question: origin.question,
+      understood: "Gemini Flash understood",
+    });
+  }
+
   async function askQuestion(
     input: string,
     source: ReviewQuestionContext["source"],
@@ -238,6 +280,13 @@ export function GameWatchScreen({
     if (!frame || !position || !chess) return;
     cancelQuestion();
     const text = input.slice(0, 500);
+    if (
+      comparisonStep &&
+      /^(?:back to (?:the )?comparison)[.!?]?$/i.test(text.trim())
+    ) {
+      returnToComparison();
+      return;
+    }
     const local = answerReviewQuestion(position, frame.fen, text, viewer);
     const fallback = local ?? {
       ...position,
@@ -250,7 +299,7 @@ export function GameWatchScreen({
       !navigator.onLine ||
       !interpretQuestion
     ) {
-      setDiscussion({ position: fallback, question: text });
+      displayAnswer(fallback, text);
       return;
     }
 
@@ -386,7 +435,7 @@ export function GameWatchScreen({
         },
         question: text,
         comparison: compared,
-        comparisonOrigin: compared ? position : undefined,
+        comparisonOrigin: compared ? { position, question: text } : undefined,
         understood: compared ? "Gemini Flash understood" : undefined,
       });
       return;
@@ -394,11 +443,11 @@ export function GameWatchScreen({
 
     const checked =
       action && checkReviewQuestion(position, action, recordedMove);
-    setDiscussion({
-      position: checked ?? fallback,
-      question: text,
-      understood: checked ? "Gemini Flash understood" : undefined,
-    });
+    displayAnswer(
+      checked ?? fallback,
+      text,
+      checked ? "Gemini Flash understood" : undefined,
+    );
   }
 
   function showComparison(
@@ -411,7 +460,7 @@ export function GameWatchScreen({
     const move = comparison[side].moves[ply];
     if (!frame || !move) return false;
 
-    const origin = discussion.comparisonOrigin;
+    const origin = discussion.comparisonOrigin?.position;
     const history = origin?.previewMoves ?? [];
     const first = comparison[side].moves[0];
     const prefixLength =
@@ -674,7 +723,7 @@ export function GameWatchScreen({
                       updateDiscussion(undefined);
                     }}
                   >
-                    ↺ Reset
+                    ↺ Reset to replay
                   </Pill>
                 )}
               </div>
@@ -686,6 +735,7 @@ export function GameWatchScreen({
                 aria-label="Compare moves"
               >
                 <Pill
+                  aria-pressed={comparisonStep?.side === "played"}
                   onClick={() => {
                     showComparison("played", 0);
                   }}
@@ -693,6 +743,7 @@ export function GameWatchScreen({
                   See {comparison.played.san}
                 </Pill>
                 <Pill
+                  aria-pressed={comparisonStep?.side === "alternative"}
                   onClick={() => {
                     showComparison("alternative", 0);
                   }}
@@ -713,6 +764,9 @@ export function GameWatchScreen({
                       Next comparison move
                     </Pill>
                   )}
+                {comparisonStep && discussion.comparisonOrigin && (
+                  <Pill onClick={returnToComparison}>Back to comparison</Pill>
+                )}
               </div>
             )}
             <ReplayAsk

@@ -60,6 +60,21 @@ describe("compare review moves", () => {
     );
   });
 
+  it("keeps the player's side in the teaching frames when comparing an opponent's move", async () => {
+    const result = await compareReviewMoves(
+      engine(14),
+      played(),
+      "g6g7",
+      signal(),
+      "b",
+    );
+    expect(result?.played.frames[0]?.by).toBe("rook");
+    expect(result?.alternative.frames[0]?.by).toBe("rook");
+    expect(result?.summary).toBe(
+      "Qb1 ends in stalemate. Qg7# ends in checkmate.",
+    );
+  });
+
   it("rejects a different depth and any continuation after a terminal position", async () => {
     await expect(
       compareReviewMoves(engine(13), played(), "g6g7", signal()),

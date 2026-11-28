@@ -785,3 +785,72 @@ test("Rook marks the defender that stops the king from taking the mating queen",
   ).toBeVisible();
   await expect(page.getByText("Preview · not played")).toHaveCount(0);
 });
+
+test("Rook brings the player back to the exact preview after a comparison follow-up", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("What did White just achieve")) {
+      await modelReply(route, { action: "explain-move" });
+    } else if (body.includes("castle or retreat")) {
+      await modelReply(route, {
+        action: "compare-position",
+        firstUci: "e1g1",
+        secondUci: "b5a4",
+      });
+    } else {
+      await route.abort();
+    }
+  });
+  await openReview(page);
+  await ask(page, "What if d6?");
+  await expect(
+    page.getByRole("gridcell", { name: /^Black pawn on d6/ }),
+  ).toBeVisible();
+
+  await ask(page, "Should White castle or retreat the bishop to a4 here?");
+  await expect(page.getByRole("button", { name: "See O-O" })).toBeVisible({
+    timeout: 20_000,
+  });
+  const bubble = page.locator(".rook-bubble__text");
+  const summary = await bubble.innerText();
+  await page.getByRole("button", { name: "See O-O" }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^White king on g1/ }),
+  ).toBeVisible();
+
+  await ask(page, "What did White just achieve?");
+  await expect(bubble).toContainText(
+    "O-O moves the king to g1 and brings the rook from h1 to f1.",
+  );
+  await expect(page.locator("[data-move-cue-arrow='h1:f1']")).toHaveCount(1);
+  await page.getByRole("button", { name: "Back to comparison" }).click();
+
+  await expect(
+    page.getByRole("gridcell", { name: /^White king on e1/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("gridcell", { name: /^Black pawn on d6/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("grid", { name: /after 5 moves.*White to move/ }),
+  ).toBeVisible();
+  await expect(bubble).toHaveText(summary);
+  await expect(page.getByRole("button", { name: "See O-O" })).toBeVisible();
+
+  await page.getByRole("button", { name: "See O-O" }).click();
+  await ask(page, "Back to comparison");
+  await expect(
+    page.getByRole("gridcell", { name: /^White king on e1/ }),
+  ).toBeVisible();
+  await expect(bubble).toHaveText(summary);
+  await page.getByRole("button", { name: "Reset to replay" }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^Black pawn on d7/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("grid", { name: /after 5 moves.*Black to move/ }),
+  ).toBeVisible();
+});

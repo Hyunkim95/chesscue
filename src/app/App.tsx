@@ -2102,6 +2102,11 @@ function PlayerApp({
                   move,
                   alternativeUci,
                   signal,
+                  reviewRecord.playerColor === "white"
+                    ? "w"
+                    : reviewRecord.playerColor === "black"
+                      ? "b"
+                      : undefined,
                 );
               } finally {
                 engine.dispose();

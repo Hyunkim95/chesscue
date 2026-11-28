@@ -65,7 +65,7 @@ Compare Nano with the same checked evidence and deterministic coaching as a base
 
 ## Position questions in Review
 
-Pause a board-first game replay to ask Rook about the position shown. Typed questions and browser speech transcripts share the same handler. Pin questions can refer to any named or selected piece. When more than one reference fits, Rook asks the player to identify the square. For an absolute pin, it can show which moves stay on the line, whether the piece can take the attacker, and why leaving the line may expose the king. Chess.js checks the alignment and legal moves. The answer controls its own board marks, and a pawn or proof move opens a temporary variation. Reset returns to the replay position and its original ply. Resume or leave the replay to discard the variation and any pending speech.
+Pause a board-first game replay to ask Rook about the position shown. Typed questions and browser speech transcripts share the same handler. Pin questions can refer to any named or selected piece. When more than one reference fits, Rook asks the player to identify the square. For an absolute pin, it can show which moves stay on the line, whether the piece can take the attacker, and why leaving the line may expose the king. Chess.js checks the alignment and legal moves. The answer controls its own board marks, and a pawn or proof move opens a temporary variation. Back to comparison returns from a checked line to the position where the question was asked, including a temporary preview. A follow-up on the same board keeps the comparison available. Reset to replay restores the recorded position and ply. Resume or leave the replay to discard the variation and any pending speech.
 
 The Ruy Lopez fixture uses the initial position through 3.Bb5. Both black knights can go to e7, so the verified SAN for the c6 knight is `Nce7`. After `d6`, White can castle kingside to demonstrate the pin on Black's turn. Black then has no legal move from c6. No model or engine search is needed for these facts.
 
@@ -101,6 +101,14 @@ Before integration, pausing after 3.Bb5 displayed the replay caption and offered
 | Go back to before the pawn move | Back before the pawn move.                                                                              |
 
 The browser test also drives the speech handler with simulated transcripts and checks that a late transcript cannot answer on the next replay position.
+
+### Hybrid demo rehearsal
+
+1. Import the Ruy Lopez replay with `1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 1/2-1/2`. Pause after `Bb5`, ask the pin question above, and preview `d6`.
+2. On that preview, ask “Should White castle or retreat the bishop to a4 here?” Open the castling line and ask what White achieved. Rook shows both castling moves on the board. “Back to comparison” keeps the pawn on d6 and restores White’s king to e1. “Reset to replay” puts the pawn back on d7.
+3. With Chrome’s local model available, go offline for Blindfold and Spot the Danger. In a fresh Blindfold game, type “the king’s pawn, two squares up” and confirm the e4 offer. In the Spot the Danger fixture, type “the knight can win my queen on e6” and check that the answer advances to the safe-move exercise without a tap on the queen.
+
+The current build passed the Review rehearsal at 320 and 420 px with real Stockfish and simulated Flash responses. Blindfold and Spot the Danger both reached the reported outcome using live on-device Nano with the isolated Chrome profile offline. Live cloud inference is pending authorization for the configured Firebase project.
 
 ### Offline Nano explanation probe
 

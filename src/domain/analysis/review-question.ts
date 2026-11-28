@@ -247,6 +247,28 @@ function explainReviewMove(
       `${move.san} leaves ${sideName(board.turn())} with no legal move and no check, so the game is drawn.`,
     );
 
+  if (move.isKingsideCastle() || move.isQueensideCastle()) {
+    const longCastle = move.isQueensideCastle();
+    const rookFrom = squareAt(longCastle ? 0 : 7, rankOf(move.from));
+    const rookTo = squareAt(longCastle ? 3 : 5, rankOf(move.to));
+    if (rookFrom && rookTo) {
+      return {
+        ...answer(
+          state,
+          `${move.san} moves the king to ${move.to} and brings the rook from ${rookFrom} to ${rookTo}.`,
+        ),
+        evidence: {
+          squares: [move.to, rookTo],
+          arrows: [
+            { ...moveCue, offset: 0.12 },
+            { from: rookFrom, to: rookTo, kind: "move", offset: 0.12 },
+          ],
+        },
+        showEvidence: true,
+      };
+    }
+  }
+
   if (move.piece === "r" && !move.from.startsWith(move.to.charAt(0))) {
     const file = move.to.charAt(0);
     const squares = SQUARES.filter((square) => square.startsWith(file));
