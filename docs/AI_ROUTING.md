@@ -104,11 +104,12 @@ The browser test also drives the speech handler with simulated transcripts and c
 
 ### Hybrid demo rehearsal
 
-1. Import the Ruy Lopez replay with `1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 1/2-1/2`. Pause after `Bb5`, ask the pin question above, and preview `d6`.
+1. Import the [Ruy Lopez replay](../demo/rook-hybrid/review.pgn) and choose White. Pause after Bb5, ask the pin question above, and preview d6.
 2. On that preview, ask “Should White castle or retreat the bishop to a4 here?” Open the castling line and ask what White achieved. Rook shows both castling moves on the board. “Back to comparison” keeps the pawn on d6 and restores White’s king to e1. “Reset to replay” puts the pawn back on d7.
-3. With Chrome’s local model available, go offline for Blindfold and Spot the Danger. In a fresh Blindfold game, type “the king’s pawn, two squares up” and confirm the e4 offer. In the Spot the Danger fixture, type “the knight can win my queen on e6” and check that the answer advances to the safe-move exercise without a tap on the queen.
+3. With Chrome’s local model available, go offline and import the [Spot the Danger replay](../demo/rook-hybrid/spot-the-danger.pgn) as Black. Choose **Move 13: a chance you missed**, then **Try it**. Type “White’s knight is threatening my queen on e6.” Rook marks the checked threat and offers **Find a safe move** without a tap on the queen. Choose it, play Bb4+, then select **Done ✓** to complete the practice turn.
+4. In a fresh offline Blindfold game, type “the king’s pawn, two squares up” and confirm the e4 offer.
 
-The current build passed the Review rehearsal at 320 and 420 px with real Stockfish and simulated Flash responses. Blindfold and Spot the Danger both reached the reported outcome using live on-device Nano with the isolated Chrome profile offline. Live cloud inference is pending authorization for the configured Firebase project.
+The Review rehearsal ran at 320 and 420 px with live Stockfish and simulated Flash responses. The Spot the Danger replay was imported and analyzed in the unpacked extension from a clean history. On-device Nano accepted the threat description with Chrome offline, and Bb4+ completed the practice turn. The Blindfold rehearsal also ran with live offline Nano. Live cloud inference is pending authorization for the configured Firebase project.
 
 ### Offline Nano explanation probe
 

@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs";
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 test.use({ reducedMotion: "reduce" });
 
-const pgn =
-  '[White "Maya"]\n[Black "Me"]\n[Result "1/2-1/2"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 1/2-1/2';
+const pgn = readFileSync(
+  new URL("../../../demo/rook-hybrid/review.pgn", import.meta.url),
+  "utf8",
+);
 
 async function openReview(
   page: Page,
