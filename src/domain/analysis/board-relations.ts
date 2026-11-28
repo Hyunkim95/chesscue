@@ -2,6 +2,7 @@ import {
   Chess,
   SQUARES,
   type Color,
+  type Move,
   type PieceSymbol,
   type Square,
 } from "chess.js";
@@ -53,6 +54,14 @@ export const rankOf = (square: Square) => square.charCodeAt(1) - 49;
 export function squareAt(file: number, rank: number): Square | undefined {
   if (file < 0 || file > 7 || rank < 0 || rank > 7) return undefined;
   return SQUARES[(7 - rank) * 8 + file];
+}
+
+// A capture removes a piece from the destination, or from the adjacent
+// square for en passant.
+export function capturedSquare(move: Move): Square {
+  if (!move.isEnPassant()) return move.to;
+  const square = move.to.charAt(0) + move.from.charAt(1);
+  return SQUARES.find((candidate) => candidate === square) ?? move.to;
 }
 
 export function linesFor(type: PieceSymbol) {

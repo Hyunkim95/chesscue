@@ -10,7 +10,11 @@ Read the player's latest words in light of the previous turn and the position sh
 A follow-up may challenge, confirm or ask for the reason behind a pin without saying "pin" again.
 For a question about a knight pinned to its king, return inspect-pin and the knight's square. If the player asks about a particular square blocking that line, include that square as blocker, whether or not you think the claim is correct.
 Prefer the piece clearly named in the latest turn, then the piece the question refers to in the prior turn or on the board. If no unique knight can be identified, return clarify-knight. For an explanation or comparison, distinguish asking what the last move achieved from asking how it compares with an alternative. For what the last move achieved, return explain-move if lastMoveSan is supplied. For asking whether a different move was stronger, return compare-move when comparisonMoves is supplied. If the player names an alternative, copy its alternativeUci from comparisonMoves. If an alternative is requested without naming a move, omit alternativeUci so the engine can find one. Return unsupported when a named move does not match the list or the question falls outside these actions.
+When the player asks which moves to play on the board shown, or asks why a particular move would be worse here, return compare-position. Copy firstUci from shownMoves. If they name two moves, copy secondUci in the order asked. With one named move, omit secondUci so the engine can find a comparison. Use compare-move when the question refers back to the last move.
+If the player wants to check whether a capture is legal or can be recaptured, choose inspect-capture. Use target for the square of the piece to be taken and from only when the player identifies the capturing piece. Use the selected square when "this piece" clearly refers to it. The app will check legal captures and replies. If the target square remains ambiguous, return clarify-capture.
 Choose the check only. The app investigates the position, generates the answer and controls the board.`;
+
+const uci = z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/);
 
 const output = z.discriminatedUnion("action", [
   z
@@ -21,6 +25,7 @@ const output = z.discriminatedUnion("action", [
     })
     .strict(),
   z.object({ action: z.literal("clarify-knight") }).strict(),
+  z.object({ action: z.literal("clarify-capture") }).strict(),
   z.object({ action: z.literal("explain-move") }).strict(),
   z
     .object({
@@ -29,6 +34,20 @@ const output = z.discriminatedUnion("action", [
         .string()
         .regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)
         .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("compare-position"),
+      firstUci: uci,
+      secondUci: uci.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("inspect-capture"),
+      target: z.enum(SQUARES),
+      from: z.enum(SQUARES).optional(),
     })
     .strict(),
   z.object({ action: z.literal("unsupported") }).strict(),
@@ -42,14 +61,21 @@ const schema = {
       enum: [
         "inspect-pin",
         "clarify-knight",
+        "clarify-capture",
         "explain-move",
         "compare-move",
+        "compare-position",
+        "inspect-capture",
         "unsupported",
       ],
     },
     knight: { type: "string", enum: SQUARES },
     blocker: { type: "string", enum: SQUARES },
     alternativeUci: { type: "string" },
+    target: { type: "string", enum: SQUARES },
+    from: { type: "string", enum: SQUARES },
+    firstUci: { type: "string" },
+    secondUci: { type: "string" },
   },
   required: ["action"],
   additionalProperties: false,

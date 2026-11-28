@@ -419,3 +419,130 @@ test("Rook compares a named alternative and replays its decisive outcome", async
     page.getByRole("gridcell", { name: /^White queen on b1/ }),
   ).toBeVisible();
 });
+
+test("Rook compares two moves the player is considering on the displayed board", async ({
+  page,
+}) => {
+  let request = "";
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (!body.includes("Which should I play here")) {
+      await route.abort();
+      return;
+    }
+    request = body;
+    await modelReply(route, {
+      action: "compare-position",
+      firstUci: "g6b1",
+      secondUci: "g6g7",
+    });
+  });
+  await openReview(
+    page,
+    '[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "6k1/5K2/6Q1/8/8/8/8/8 b - - 0 1"]\n[Result "1/2-1/2"]\n\n1... Kh8 2. Qb1 1/2-1/2',
+    1,
+    "White",
+  );
+  await ask(page, "Which should I play here, Qb1 or Qg7?");
+  await expect(page.locator(".rook-bubble__text")).toHaveText(
+    "Qb1 ends in stalemate. Qg7# ends in checkmate.",
+    { timeout: 20_000 },
+  );
+  expect(request).toContain("shownMoves");
+  expect(request).toContain("g6b1");
+  expect(request).toContain("g6g7");
+  await expect(
+    page.getByRole("gridcell", { name: /^White queen on g6/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "See Qg7#" }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^White queen on g7/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /Reset/ }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^White queen on g6/ }),
+  ).toBeVisible();
+});
+
+for (const example of [
+  {
+    label: "legal capture with a recapture",
+    fen: "4k3/8/8/3q4/4r3/8/4Q3/4K3 w - - 0 1",
+    moves: "1. Qxe4+ Qxe4+ 2. Kf2",
+    question: "Can my queen take that rook, or can Black take it right back?",
+    tool: { action: "inspect-capture", from: "e2", target: "e4" },
+    expected: /Qxe4\+.*legal.*Black can take back with the queen on d5/,
+    piece: /^White queen on e2/,
+  },
+  {
+    label: "geometric attack blocked by a pin",
+    fen: "4r1k1/8/8/8/3p4/8/4N3/4K3 w - - 0 1",
+    moves: "1. Kd2 Kg7",
+    question: "My knight attacks that pawn on d4, so can I take it?",
+    tool: { action: "inspect-capture", from: "e2", target: "d4" },
+    expected: /knight on e2 attacks d4.*can’t capture.*king on e1.*rook on e8/i,
+    piece: /^White knight on e2/,
+  },
+] as const) {
+  test(`Rook verifies a ${example.label} on the board, without playing a move`, async ({
+    page,
+  }) => {
+    await page.route("**/*:generateContent*", async (route) => {
+      if (!(route.request().postData() ?? "").includes("replayPly")) {
+        await route.abort();
+        return;
+      }
+      await modelReply(route, example.tool);
+    });
+    await openReview(
+      page,
+      `[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "${example.fen}"]\n[Result "1/2-1/2"]\n\n${example.moves} 1/2-1/2`,
+      0,
+      "White",
+    );
+    await ask(page, example.question);
+    await expect(page.locator(".rook-bubble__text")).toContainText(
+      example.expected,
+      { timeout: 10_000 },
+    );
+    await expect(
+      page.getByRole("gridcell", { name: example.piece }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("grid", { name: /after 0 moves.*White to move/ }),
+    ).toBeVisible();
+    await expect(page.getByText("Preview · not played")).toHaveCount(0);
+    await expect(
+      page.locator(
+        `[data-move-cue-arrow='${example.tool.from}:${example.tool.target}']`,
+      ),
+    ).toHaveCount(1);
+  });
+}
+
+test("Rook checks why a proposed move is weaker before the player tries it", async ({
+  page,
+}) => {
+  await page.route("**/*:generateContent*", async (route) => {
+    if (!(route.request().postData() ?? "").includes("Why not Qb1")) {
+      await route.abort();
+      return;
+    }
+    await modelReply(route, { action: "compare-position", firstUci: "g6b1" });
+  });
+  await openReview(
+    page,
+    '[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "6k1/5K2/6Q1/8/8/8/8/8 b - - 0 1"]\n[Result "1/2-1/2"]\n\n1... Kh8 2. Qb1 1/2-1/2',
+    1,
+    "White",
+  );
+  await ask(page, "Why not Qb1?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /Qb1 ends in stalemate.*ends in checkmate/,
+    { timeout: 20_000 },
+  );
+  await expect(
+    page.getByRole("gridcell", { name: /^White queen on g6/ }),
+  ).toBeVisible();
+  await expect(page.getByText("Preview · not played")).toHaveCount(0);
+});

@@ -259,6 +259,7 @@ export function GameWatchScreen({
         ? { fenBefore: previousFrame.fen, uci: frame.lastMoveUci }
         : undefined;
     const move = reviewMove(position, recordedMove);
+    const shownMoves = compareMoves ? chess.moves({ verbose: true }) : [];
     const comparisonMoves =
       move && compareMoves
         ? new Chess(move.before)
@@ -275,6 +276,7 @@ export function GameWatchScreen({
         replayPly: ply,
         lastMoveSan: move?.san,
         comparisonMoves,
+        shownMoves: shownMoves.map(({ lan, san }) => ({ uci: lan, san })),
         selectedSquare: position.selected,
         referencedKnight: position.knight,
         previousTurn:
@@ -286,17 +288,28 @@ export function GameWatchScreen({
     ).catch(() => undefined);
     if (!isCurrent()) return;
 
+    const compares =
+      action?.action === "compare-move" ||
+      action?.action === "compare-position";
+    const first =
+      action?.action === "compare-position"
+        ? shownMoves.find(({ lan }) => lan === action.firstUci)
+        : move;
+    const second =
+      action?.action === "compare-position"
+        ? action.secondUci
+        : action?.action === "compare-move"
+          ? action.alternativeUci
+          : undefined;
     const comparison =
-      !signal.aborted && action?.action === "compare-move" && move
-        ? await compareMoves?.(move, action.alternativeUci, signal).catch(
-            () => undefined,
-          )
+      !signal.aborted && compares && first
+        ? await compareMoves?.(first, second, signal).catch(() => undefined)
         : undefined;
     if (!isCurrent()) return;
     request.current = undefined;
     setReadingQuestion(false);
 
-    if (action?.action === "compare-move") {
+    if (compares) {
       setDiscussion({
         position: {
           ...position,

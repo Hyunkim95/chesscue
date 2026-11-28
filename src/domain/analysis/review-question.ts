@@ -3,6 +3,7 @@ import { Chess, SQUARES, type Color, type Move, type Square } from "chess.js";
 import { movesInWords } from "../game/exploration-intent";
 import { voiceNotation } from "../game/voice-notation";
 import {
+  capturedSquare,
   fileOf,
   joinedAnd,
   kingAlignment,
@@ -13,6 +14,7 @@ import {
   squareAt,
 } from "./board-relations";
 import type { BoardArrow } from "./board-move-cues";
+import { checkCaptureClaim } from "./review-capture-claim";
 
 export const sideName = (color: "w" | "b") =>
   color === "w" ? "White" : "Black";
@@ -42,6 +44,9 @@ export interface ReviewQuestionContext {
   readonly branch: "replay" | "preview";
   readonly replayPly: number;
   readonly lastMoveSan: string | undefined;
+  readonly shownMoves?:
+    | readonly { readonly uci: string; readonly san: string }[]
+    | undefined;
   readonly comparisonMoves?:
     | readonly { readonly uci: string; readonly san: string }[]
     | undefined;
@@ -59,13 +64,24 @@ export type ReviewBoardCheck =
       readonly blocker?: Square | undefined;
     }
   | { readonly action: "clarify-knight" }
-  | { readonly action: "explain-move" };
+  | { readonly action: "clarify-capture" }
+  | { readonly action: "explain-move" }
+  | {
+      readonly action: "inspect-capture";
+      readonly target: Square;
+      readonly from?: Square | undefined;
+    };
 
 export type ReviewQuestionAction =
   | ReviewBoardCheck
   | {
       readonly action: "compare-move";
       readonly alternativeUci?: string | undefined;
+    }
+  | {
+      readonly action: "compare-position";
+      readonly firstUci: string;
+      readonly secondUci?: string | undefined;
     };
 
 export type InterpretReviewQuestion = (
@@ -74,7 +90,7 @@ export type InterpretReviewQuestion = (
 ) => Promise<ReviewQuestionAction | undefined>;
 
 export const REVIEW_QUESTION_FALLBACK =
-  "Ask about a pin, name a move to try, or ask what an outpost is.";
+  "Ask about a pin or capture, compare moves, or ask what an outpost is.";
 
 function answer(state: ReviewQuestionState, copy: string): ReviewQuestionState {
   return {
@@ -98,6 +114,23 @@ export function checkReviewQuestion(
 ): ReviewQuestionState | undefined {
   if (request.action === "explain-move")
     return explainReviewMove(state, recordedMove);
+  if (request.action === "clarify-capture")
+    return answer(
+      state,
+      "Which piece would you like to take? Select it or name its square.",
+    );
+  if (request.action === "inspect-capture") {
+    const { text, squares, arrows } = checkCaptureClaim(
+      new Chess(state.fen),
+      request.target,
+      request.from,
+    );
+    return {
+      ...answer(state, text),
+      evidence: { squares, arrows },
+      showEvidence: true,
+    };
+  }
   if (request.action === "clarify-knight")
     return {
       ...answer(state, "Which knight? Select it or say its square."),
@@ -193,14 +226,10 @@ function explainReviewMove(
   }
 
   if (move.captured) {
-    const capture = move.isEnPassant()
-      ? SQUARES.find(
-          (square) => square === move.to.charAt(0) + move.from.charAt(1),
-        )
-      : move.to;
+    const capture = capturedSquare(move);
     return result(
-      `${move.san} captures the ${PIECE_NAME[move.captured]}${capture ? ` on ${capture}` : ""}${board.isCheck() ? " and gives check" : ""}.`,
-      capture && capture !== move.to ? [capture, move.to] : [move.to],
+      `${move.san} captures the ${PIECE_NAME[move.captured]} on ${capture}${board.isCheck() ? " and gives check" : ""}.`,
+      capture !== move.to ? [capture, move.to] : [move.to],
     );
   }
   if (board.isCheck()) return result(`${move.san} puts the king in check.`);
@@ -247,6 +276,12 @@ export function reviewVariation(
   move: Move,
 ): ReviewQuestionState {
   const knight = move.from === state.knight ? move.to : state.knight;
+  const after = new Chess(move.after);
+  const outcome = after.isCheckmate()
+    ? "Checkmate."
+    : after.isStalemate()
+      ? "Stalemate."
+      : `${sideName(after.turn())} to move.`;
   return {
     ...state,
     fen: move.after,
@@ -259,7 +294,7 @@ export function reviewVariation(
     awaitingKnight: undefined,
     knight:
       knight === move.to && move.from !== state.knight ? undefined : knight,
-    answer: `${sideName(move.color)} plays ${move.san}. ${sideName(move.color === "w" ? "b" : "w")} to move.`,
+    answer: `${sideName(move.color)} plays ${move.san}. ${outcome}`,
     evidence: {
       squares: [move.from, move.to],
       arrows: [{ from: move.from, to: move.to, kind: "preview" }],
@@ -305,7 +340,7 @@ export function answerReviewQuestion(
     );
 
   if (
-    /^(?:what if|try|play|why not)\b/.test(text) ||
+    /^(?:what if|try|play)\b/.test(text) ||
     /^[a-h][1-8]=[qrbn]$/.test(text)
   ) {
     const target = SQUARES.find((candidate) => text.endsWith(candidate));
