@@ -19,7 +19,30 @@ const unitForTheme: Record<LearningTheme, string> = {
   other: "calculate-replies",
 };
 
+// Asked for every moment on each refresh of Today, Sky and Profile; the
+// answer depends only on the drill, which never changes once analysed.
+const UNIT_CACHE_SIZE = 4_096;
+const unitCache = new Map<string, string>();
+
 export function unitForDrill(drill: VerifiedGameDrill): string {
+  const key = JSON.stringify([
+    drill.exercise.fen,
+    drill.exercise.verification.principalVariation,
+    drill.exercise.theme,
+    drill.backRank,
+    drill.mateInOne,
+    drill.predictedUnit?.unitId,
+    drill.predictedUnit?.probability,
+  ]);
+  const cached = unitCache.get(key);
+  if (cached !== undefined) return cached;
+  const unit = readUnitForDrill(drill);
+  if (unitCache.size >= UNIT_CACHE_SIZE) unitCache.clear();
+  unitCache.set(key, unit);
+  return unit;
+}
+
+function readUnitForDrill(drill: VerifiedGameDrill): string {
   if (drill.backRank) return "mating-patterns";
   if (drill.mateInOne) return "simple-mates";
   const fallback = unitForExercise(drill.exercise);

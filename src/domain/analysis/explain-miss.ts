@@ -98,6 +98,14 @@ const NAME = {
   q: "queen",
   k: "king",
 } as const;
+// chess.js reads a string move as notation first, which is slow; a move
+// object skips the parse.
+const asMove = (uci: string) => ({
+  from: uci.slice(0, 2),
+  to: uci.slice(2, 4),
+  ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+});
+
 const SIDE = { w: "White", b: "Black" } as const;
 
 // The viewer's own pieces are "your"; the other side's are named by colour.
@@ -384,11 +392,11 @@ function givenBack(fen: string, played: readonly Move[]): number | undefined {
       lineOutcome(start, board, us).gain >= 2
     ) {
       const after = new Chess(board.fen());
-      after.move(move.lan);
+      after.move(asMove(move.lan));
       if (after.attackers(move.to, opponent(us)).length > 0) return index;
     }
     if (changesMaterial(move)) lastChange = index;
-    board.move(move.lan);
+    board.move(asMove(move.lan));
   }
   return undefined;
 }
@@ -411,7 +419,7 @@ function settledLine(
     const replay = new Chess(fen);
     for (const uci of line) {
       if (replay.isGameOver()) break;
-      played.push(replay.move(uci));
+      played.push(replay.move(asMove(uci)));
     }
   } catch {
     // The line ends at its first illegal move.
@@ -430,7 +438,7 @@ function settledLine(
   const board = new Chess(fen);
   const boards: Chess[] = [new Chess(fen)];
   for (const move of moves) {
-    board.move(move.lan);
+    board.move(asMove(move.lan));
     boards.push(new Chess(board.fen()));
   }
   // A line that runs out is not settled while the side to move can still
@@ -499,7 +507,24 @@ function winsWithin(
 // What the better line wins within the replayed moves: a forced mate, at
 // least two points of material, or nothing (a quiet line). The material is
 // counted once it settles, like the explanations' (TACTIC_LINE_VERSION).
+// A pure reading of an immutable line, asked again for the same moment on
+// every screen: cached so a refresh does not replay every game's lines.
+const TACTIC_CACHE_SIZE = 4_096;
+const tacticCache = new Map<string, "mate" | "material" | undefined>();
+
 export function tacticKind(
+  fen: string,
+  line: readonly string[],
+): "mate" | "material" | undefined {
+  const key = `${fen}|${line.join(" ")}`;
+  if (tacticCache.has(key)) return tacticCache.get(key);
+  const kind = readTacticKind(fen, line);
+  if (tacticCache.size >= TACTIC_CACHE_SIZE) tacticCache.clear();
+  tacticCache.set(key, kind);
+  return kind;
+}
+
+function readTacticKind(
   fen: string,
   line: readonly string[],
 ): "mate" | "material" | undefined {
@@ -529,7 +554,7 @@ export function lineMaterialGain(fen: string, line: readonly string[]): number {
     const board = new Chess(fen);
     const start = new Chess(fen);
     const us = board.turn();
-    for (const uci of line) board.move(uci);
+    for (const uci of line) board.move(asMove(uci));
     return lineOutcome(start, board, us).gain;
   } catch {
     return 0;

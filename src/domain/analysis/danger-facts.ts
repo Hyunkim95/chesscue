@@ -73,7 +73,20 @@ function mateThreats(board: Chess, player: Color): DangerFact[] {
 
 // Facts for the side to move in `fen`, most serious first: mate threats, then
 // pieces the opponent wins by largest gain, then attacked pieces that are safe.
+// Read for every moment each time Today is shown; the facts of a position
+// never change.
+const FACTS_CACHE_SIZE = 2_048;
+const factsCache = new Map<string, readonly DangerFact[] | undefined>();
+
 export function dangerFacts(fen: string): readonly DangerFact[] | undefined {
+  if (factsCache.has(fen)) return factsCache.get(fen);
+  const facts = readDangerFacts(fen);
+  if (factsCache.size >= FACTS_CACHE_SIZE) factsCache.clear();
+  factsCache.set(fen, facts);
+  return facts;
+}
+
+function readDangerFacts(fen: string): readonly DangerFact[] | undefined {
   let board: Chess;
   try {
     board = new Chess(fen);

@@ -173,7 +173,11 @@ export function lineEvidence(
     const before = new Chess(board.fen());
     let move: Move;
     try {
-      move = board.move(uci);
+      move = board.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+      });
     } catch {
       return { ok: false, reason: "illegal-line" };
     }
