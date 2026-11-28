@@ -226,14 +226,14 @@ test("online interpretation checks an objection against the prior pin on the dis
   const received: string[] = [];
   await page.route("**/*:generateContent*", async (route) => {
     const body = route.request().postData() ?? "";
-    if (!body.includes("referencedKnight")) {
+    if (!body.includes("referencedPinSubject")) {
       await route.abort();
       return;
     }
     received.push(body);
     await modelReply(route, {
       action: "inspect-pin",
-      knight: received.length === 3 ? "d7" : "c6",
+      target: received.length === 3 ? "a3" : "c6",
       blocker: "d7",
     });
   });
@@ -295,7 +295,7 @@ test("an online interpretation expires when replay advances", async ({
   let replyFinished = false;
   const nextBoard = page.getByRole("grid", { name: /after 6 moves/ });
   await page.route("**/*:generateContent*", async (route) => {
-    if (!(route.request().postData() ?? "").includes("referencedKnight")) {
+    if (!(route.request().postData() ?? "").includes("referencedPinSubject")) {
       await route.abort();
       return;
     }
@@ -303,7 +303,7 @@ test("an online interpretation expires when replay advances", async ({
     await nextBoard.waitFor();
     await modelReply(route, {
       action: "inspect-pin",
-      knight: "c6",
+      target: "c6",
       blocker: "d7",
     }).catch(() => undefined);
     replyFinished = true;
@@ -698,6 +698,90 @@ test("Rook teaches a general chess concept and its near-miss without moving the 
   expect(followUp).toContain("half-open-file");
   await expect(
     page.getByRole("grid", { name: /after 5 moves.*Black to move/ }),
+  ).toBeVisible();
+  await expect(page.getByText("Preview · not played")).toHaveCount(0);
+});
+
+test("Rook explains why a pinned rook can slide along the pin or take the pinning piece", async ({
+  page,
+}) => {
+  let captureFollowUp = "";
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("And could it go sideways")) {
+      await modelReply(route, {
+        action: "inspect-pin",
+        target: "e2",
+        destination: "d2",
+      });
+    } else if (body.includes("Could it take the rook pinning it")) {
+      captureFollowUp = body;
+      await modelReply(route, {
+        action: "inspect-pin",
+        target: "e2",
+        destination: "e8",
+      });
+    } else {
+      await route.abort();
+    }
+  });
+  await openReview(
+    page,
+    '[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "k3r3/8/8/8/8/8/4R3/4K3 w - - 0 1"]\n[Result "1/2-1/2"]\n\n1. Re3 Ka7 1/2-1/2',
+    0,
+    "White",
+  );
+  const rook = page.getByRole("gridcell", { name: /^White rook on e2/ });
+  await rook.click();
+  await ask(page, "Is this pinned?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /rook on e2 shields the king on e1.*rook on e8.*Re3 is legal.*stays on the line/i,
+  );
+
+  await ask(page, "Could it take the rook pinning it?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /Rxe8\+ is legal.*captures the pinning rook/i,
+  );
+  expect(captureFollowUp).toContain("referencedPinSubject");
+  expect(captureFollowUp).toContain("e2");
+  await expect(page.locator("[data-move-cue-arrow='e2:e8']")).toHaveCount(1);
+  await expect(rook).toBeVisible();
+
+  await ask(page, "And could it go sideways to d2?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /d2.*would expose the king on e1/i,
+  );
+  await expect(rook).toBeVisible();
+  await expect(page.getByText("Preview · not played")).toHaveCount(0);
+});
+
+test("Rook marks the defender that stops the king from taking the mating queen", async ({
+  page,
+}) => {
+  await page.route("**/*:generateContent*", async (route) => {
+    if (!(route.request().postData() ?? "").includes("king take the queen")) {
+      await route.abort();
+      return;
+    }
+    await modelReply(route, {
+      action: "inspect-capture",
+      target: "g7",
+      from: "h8",
+    });
+  });
+  await openReview(
+    page,
+    '[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1"]\n[Result "1-0"]\n\n1. Qg7# 1-0',
+    1,
+    "White",
+  );
+  await ask(page, "Why can't the king take the queen?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /White’s king on f7 guards g7/,
+  );
+  await expect(page.locator("[data-move-cue-arrow='f7:g7']")).toHaveCount(1);
+  await expect(
+    page.getByRole("gridcell", { name: /^Black king on h8/ }),
   ).toBeVisible();
   await expect(page.getByText("Preview · not played")).toHaveCount(0);
 });

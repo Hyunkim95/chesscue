@@ -6,15 +6,18 @@ import {
   REVIEW_CONCEPT_VIEWS,
   REVIEW_CONCEPTS,
 } from "../../domain/analysis/review-concepts";
-import type { InterpretReviewQuestion } from "../../domain/analysis/review-question";
+import {
+  PIN_SUBJECT_TYPES,
+  type InterpretReviewQuestion,
+} from "../../domain/analysis/review-question";
 import { cloudGemini } from "./cloud-gemini";
 import { FLASH_ROUTER_MODEL } from "./question-routers";
 
 const system = `You choose a playbook action for Rook in a paused chess replay.
 Read the player's latest words in light of the previous turn and the position shown.
 A follow-up may challenge, confirm or ask for the reason behind a pin without saying "pin" again.
-For a question about a knight pinned to its king, return inspect-pin and the knight's square. If the player asks about a particular square blocking that line, include that square as blocker, whether or not you think the claim is correct.
-Prefer the piece clearly named in the latest turn, then the piece the question refers to in the prior turn or on the board. If no unique knight can be identified, return clarify-knight. For an explanation or comparison, distinguish asking what the last move achieved from asking how it compares with an alternative. For what the last move achieved, return explain-move if lastMoveSan is supplied. For asking whether a different move was stronger, return compare-move when comparisonMoves is supplied. If the player names an alternative, copy its alternativeUci from comparisonMoves. If an alternative is requested without naming a move, omit alternativeUci so the engine can find one. Return unsupported when a named move does not match the list or the question falls outside these actions.
+For a question about a piece pinned to its king, return inspect-pin and the target square of the pinned piece. Include destination when the player asks whether that piece can move to a specific square or capture the pinning piece. If the player asks about a particular square blocking that line, include that square as blocker, whether or not you think the claim is correct.
+Prefer the piece clearly named in the latest turn, then the piece the question refers to in the prior turn or on the board. If no unique piece can be identified, return clarify-pin. If the player named a type, set piece to p, n, b, r, or q. For an explanation or comparison, distinguish asking what the last move achieved from asking how it compares with an alternative. For what the last move achieved, return explain-move if lastMoveSan is supplied. For asking whether a different move was stronger, return compare-move when comparisonMoves is supplied. If the player names an alternative, copy its alternativeUci from comparisonMoves. If an alternative is requested without naming a move, omit alternativeUci so the engine can find one. Return unsupported when a named move does not match the list or the question falls outside these actions.
 When the player asks which moves to play on the board shown, or asks why a particular move would be worse here, return compare-position. Copy firstUci from shownMoves. If they name two moves, copy secondUci in the order asked. With one named move, omit secondUci so the engine can find a comparison. Use compare-move when the question refers back to the last move.
 If the player wants to check whether a capture is legal or can be recaptured, choose inspect-capture. Use target for the square of the piece to be taken and from only when the player identifies the capturing piece. Use the selected square when "this piece" clearly refers to it. The app will check legal captures and replies. If the target square remains ambiguous, return clarify-capture.
 If comparisonSteps is present and the player asks to see a specific point in that checked comparison, return show-comparison-step with its branch and step. Choose an actual step from the supplied list whose SAN or caption demonstrates what they asked about.
@@ -28,11 +31,17 @@ const output = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("inspect-pin"),
-      knight: z.enum(SQUARES),
+      target: z.enum(SQUARES),
+      destination: z.enum(SQUARES).optional(),
       blocker: z.enum(SQUARES).optional(),
     })
     .strict(),
-  z.object({ action: z.literal("clarify-knight") }).strict(),
+  z
+    .object({
+      action: z.literal("clarify-pin"),
+      piece: z.enum(PIN_SUBJECT_TYPES).optional(),
+    })
+    .strict(),
   z.object({ action: z.literal("clarify-capture") }).strict(),
   z.object({ action: z.literal("explain-move") }).strict(),
   z
@@ -83,7 +92,7 @@ const schema = {
       type: "string",
       enum: [
         "inspect-pin",
-        "clarify-knight",
+        "clarify-pin",
         "clarify-capture",
         "explain-move",
         "compare-move",
@@ -95,7 +104,8 @@ const schema = {
         "unsupported",
       ],
     },
-    knight: { type: "string", enum: SQUARES },
+    piece: { type: "string", enum: PIN_SUBJECT_TYPES },
+    destination: { type: "string", enum: SQUARES },
     blocker: { type: "string", enum: SQUARES },
     alternativeUci: { type: "string" },
     target: { type: "string", enum: SQUARES },

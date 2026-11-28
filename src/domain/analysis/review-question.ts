@@ -7,6 +7,7 @@ import {
   fileOf,
   joinedAnd,
   kingAlignment,
+  opponent,
   PIECE_NAME,
   PIECE_VALUE,
   piecesOf,
@@ -25,14 +26,23 @@ import { checkCaptureClaim } from "./review-capture-claim";
 export const sideName = (color: "w" | "b") =>
   color === "w" ? "White" : "Black";
 
+export const PIN_SUBJECT_TYPES = ["p", "n", "b", "r", "q"] as const;
+
+type PinSubjectType = (typeof PIN_SUBJECT_TYPES)[number];
+
 export interface ReviewQuestionState {
   readonly fen: string;
   readonly move?: Move | undefined;
   readonly previewMoves?: readonly Move[] | undefined;
   readonly concept?: ReviewConcept | undefined;
   readonly selected?: Square | undefined;
-  readonly knight?: Square | undefined;
-  readonly awaitingKnight?: "pin" | "leave" | undefined;
+  readonly pinSubject?: Square | undefined;
+  readonly awaitingPin?:
+    | {
+        readonly kind: "pin" | "leave";
+        readonly piece?: PinSubjectType | undefined;
+      }
+    | undefined;
   readonly beforePawn?: ReviewQuestionState | undefined;
   readonly answer?: string | undefined;
   readonly evidence?:
@@ -49,6 +59,7 @@ export interface ReviewQuestionContext {
   readonly source: "typed" | "spoken";
   readonly fen: string;
   readonly sideToMove: "White" | "Black";
+  readonly playerSide?: "White" | "Black" | undefined;
   readonly branch: "replay" | "preview";
   readonly replayPly: number;
   readonly lastMoveSan: string | undefined;
@@ -62,7 +73,7 @@ export interface ReviewQuestionContext {
   readonly previousTurn:
     | { readonly text: string; readonly answer: string }
     | undefined;
-  readonly referencedKnight: Square | undefined;
+  readonly referencedPinSubject: Square | undefined;
   readonly referencedConcept?: ReviewConcept | undefined;
   readonly comparisonSteps?:
     | readonly {
@@ -77,10 +88,14 @@ export interface ReviewQuestionContext {
 export type ReviewBoardCheck =
   | {
       readonly action: "inspect-pin";
-      readonly knight: Square;
+      readonly target: Square;
       readonly blocker?: Square | undefined;
+      readonly destination?: Square | undefined;
     }
-  | { readonly action: "clarify-knight" }
+  | {
+      readonly action: "clarify-pin";
+      readonly piece?: PinSubjectType | undefined;
+    }
   | { readonly action: "clarify-capture" }
   | { readonly action: "explain-move" }
   | {
@@ -125,7 +140,7 @@ function answer(state: ReviewQuestionState, copy: string): ReviewQuestionState {
     ...state,
     answer: copy,
     concept: undefined,
-    awaitingKnight: undefined,
+    awaitingPin: undefined,
     evidence: undefined,
     showEvidence: false,
   };
@@ -166,22 +181,22 @@ export function checkReviewQuestion(
       showEvidence: true,
     };
   }
-  if (request.action === "clarify-knight")
+  if (request.action === "clarify-pin") {
+    const name = request.piece ? PIECE_NAME[request.piece] : "piece";
     return {
-      ...answer(state, "Which knight? Select it or say its square."),
-      awaitingKnight: "pin",
+      ...answer(state, `Which ${name}? Select it or say its square.`),
+      awaitingPin: { kind: "pin", piece: request.piece },
     };
+  }
 
   const board = new Chess(state.fen);
-  if (board.get(request.knight)?.type !== "n") return undefined;
+  const piece = board.get(request.target);
+  if (!piece || piece.type === "k") return undefined;
 
-  const checked = checkKnightPin(
-    state,
-    board,
-    request.knight,
-    false,
-    request.blocker,
-  );
+  const checked = checkPin(state, board, request.target, {
+    blocker: request.blocker,
+    destination: request.destination,
+  });
   return {
     ...checked,
     showEvidence: checked.evidence !== undefined,
@@ -310,7 +325,12 @@ export function reviewVariation(
   state: ReviewQuestionState,
   move: Move,
 ): ReviewQuestionState {
-  const knight = move.from === state.knight ? move.to : state.knight;
+  const pinSubject =
+    move.from === state.pinSubject
+      ? move.to
+      : move.captured && capturedSquare(move) === state.pinSubject
+        ? undefined
+        : state.pinSubject;
   const after = new Chess(move.after);
   const outcome = after.isCheckmate()
     ? "Checkmate."
@@ -331,9 +351,8 @@ export function reviewVariation(
         ? { ...state, beforePawn: undefined }
         : state.beforePawn,
     selected: undefined,
-    awaitingKnight: undefined,
-    knight:
-      knight === move.to && move.from !== state.knight ? undefined : knight,
+    awaitingPin: undefined,
+    pinSubject,
     answer: `${sideName(move.color)} plays ${move.san}. ${outcome}`,
     evidence: {
       squares: [move.from, move.to],
@@ -347,6 +366,7 @@ export function answerReviewQuestion(
   state: ReviewQuestionState,
   rootFen: string,
   input: string,
+  viewer?: Color,
 ): ReviewQuestionState | undefined {
   const text = voiceNotation(input)
     .trim()
@@ -360,7 +380,7 @@ export function answerReviewQuestion(
       ...(state.beforePawn ?? { fen: rootFen }),
       selected: undefined,
       beforePawn: undefined,
-      awaitingKnight: undefined,
+      awaitingPin: undefined,
       evidence: undefined,
       showEvidence: false,
       answer: state.beforePawn
@@ -387,7 +407,8 @@ export function answerReviewQuestion(
     /^[a-h][1-8]=[qrbn]$/.test(text)
   ) {
     const target = SQUARES.find((candidate) => text.endsWith(candidate));
-    const alignment = state.knight && kingAlignment(board, state.knight);
+    const alignment =
+      state.pinSubject && kingAlignment(board, state.pinSubject);
     const blocker = alignment?.blockers.find(
       (square) => board.get(square)?.type === "p",
     );
@@ -412,121 +433,195 @@ export function answerReviewQuestion(
     const next = reviewVariation(state, move);
     if (!refersToPawn || !alignment || !blocker) return next;
     const pin = kingAlignment(new Chess(next.fen), alignment.target);
-    if (!pin || pin.blockers.length > 0) return next;
+    const piece = board.get(alignment.target);
+    if (!pin || pin.blockers.length > 0 || !piece) return next;
     return {
       ...next,
-      answer: `After ${move.san}, ${blocker} is empty and the knight on ${pin.target} shields the king on ${pin.king}.`,
+      answer: `After ${move.san}, ${blocker} is empty and the ${PIECE_NAME[piece.type]} on ${pin.target} shields the king on ${pin.king}.`,
       evidence: { ...alignmentEvidence(pin), squares: [blocker] },
     };
   }
 
-  const named = SQUARES.find((square) => text.split(/\s+/).includes(square));
-  const choosingKnight =
-    state.awaitingKnight !== undefined && named !== undefined;
+  const named = SQUARES.filter((square) => text.split(/\s+/).includes(square));
+  const choosingPin = state.awaitingPin !== undefined && named.length === 1;
   const asksToLeave =
-    (choosingKnight && state.awaitingKnight === "leave") ||
+    (choosingPin && state.awaitingPin.kind === "leave") ||
     /\b(?:jump|move|leave|escape)\b.*(?:away|now|leave)/.test(text);
-  if (!/\bpin(?:ned)?\b/.test(text) && !asksToLeave && !choosingKnight)
+  if (!/\bpin(?:ned)?\b/.test(text) && !asksToLeave && !choosingPin)
     return undefined;
+  if (named.length > 1) return undefined;
 
-  const color: Color | undefined = /\bblack\b/.test(text)
-    ? "b"
-    : /\bwhite\b/.test(text)
-      ? "w"
-      : undefined;
-  const reference = named ?? state.selected ?? state.knight;
-  const knights = (
-    color
-      ? [color]
-      : ([board.turn(), board.turn() === "w" ? "b" : "w"] as const)
-  ).flatMap((owner) => board.findPiece({ type: "n", color: owner }).sort());
-  const candidates = reference
-    ? knights.filter((square) => square === reference)
-    : knights;
-  const [knight] = candidates;
-  if (!knight || candidates.length > 1)
+  const pieceNames = [
+    ...text.matchAll(/\b(pawn|knight|bishop|rook|queen)s?\b/g),
+  ];
+  if (pieceNames.length > 1) return undefined;
+  const white = /\bwhite\b/.test(text);
+  const black = /\bblack\b/.test(text);
+  if (white && black) return undefined;
+  const mine = /\bmy (?:pawn|knight|bishop|rook|queen)/.test(text);
+  const color = white ? "w" : black ? "b" : mine ? viewer : undefined;
+  const pieceName = pieceNames[0]?.[1];
+  const pieceType =
+    PIN_SUBJECT_TYPES.find((type) => PIECE_NAME[type] === pieceName) ??
+    (choosingPin ? state.awaitingPin.piece : undefined);
+  const reference = named[0] ?? state.selected ?? state.pinSubject;
+  const candidates = (
+    color ? [color] : ([board.turn(), opponent(board.turn())] as const)
+  ).flatMap((owner) =>
+    pieceType
+      ? board.findPiece({ type: pieceType, color: owner }).sort()
+      : piecesOf(board, owner)
+          .filter(({ type }) => type !== "k")
+          .map(({ square }) => square)
+          .sort(),
+  );
+  const target =
+    reference && candidates.includes(reference)
+      ? reference
+      : !reference && candidates.length === 1
+        ? candidates[0]
+        : undefined;
+  if (!target) {
+    const name = pieceType ? PIECE_NAME[pieceType] : "piece";
     return {
       ...reply(
-        candidates.length > 1
-          ? `Which knight? Select one or say its square: ${joinedAnd(candidates)}.`
-          : "Which knight? Select it or say its square.",
+        !reference && candidates.length > 1 && candidates.length <= 6
+          ? `Which ${name}? Select one or say its square: ${joinedAnd(candidates)}.`
+          : `Which ${name}? Select it or say its square.`,
       ),
-      awaitingKnight: asksToLeave ? "leave" : "pin",
+      awaitingPin: { kind: asksToLeave ? "leave" : "pin", piece: pieceType },
     };
+  }
 
-  return checkKnightPin(state, board, knight, asksToLeave);
+  return checkPin(state, board, target, { asksToLeave });
 }
 
-function checkKnightPin(
+function checkPin(
   state: ReviewQuestionState,
   board: Chess,
-  knight: Square,
-  asksToLeave: boolean,
-  claimedBlocker?: Square,
+  target: Square,
+  options: {
+    readonly asksToLeave?: boolean;
+    readonly blocker?: Square | undefined;
+    readonly destination?: Square | undefined;
+  },
 ): ReviewQuestionState {
-  const piece = board.get(knight);
-  if (!piece)
-    return answer(state, "Which knight? Select it or say its square.");
-  const alignment = kingAlignment(board, knight);
-  const escapes = board.moves({ square: knight, verbose: true });
-  const namedKnight = `${sideName(piece.color)}’s knight on ${knight}`;
-  // A layout can establish the pin even if it's currently the other side's
-  // turn. To demonstrate with legal moves, find a reply that leaves it intact.
+  const piece = board.get(target);
+  if (!piece) return answer(state, "Which piece? Select it or say its square.");
+  const alignment = kingAlignment(board, target);
+  const legal = board.moves({ square: target, verbose: true });
+  const namedPiece = `${sideName(piece.color)}’s ${PIECE_NAME[piece.type]} on ${target}`;
+  // Demonstrate an out-of-turn knight pin by first playing a legal move
+  // that leaves the pin intact.
   if (
-    asksToLeave &&
+    options.asksToLeave &&
+    piece.type === "n" &&
     alignment?.blockers.length === 0 &&
     board.turn() !== piece.color
   ) {
     const replies = board.moves({ verbose: true });
-    const keepsPin = (move: Move) =>
-      kingAlignment(new Chess(move.after), knight)?.blockers.length === 0 &&
-      new Chess(move.after).moves({ square: knight }).length === 0;
+    const keepsPin = (move: Move) => {
+      const after = new Chess(move.after);
+      return (
+        kingAlignment(after, target)?.blockers.length === 0 &&
+        after.moves({ square: target }).length === 0
+      );
+    };
     const proof =
       replies.find((move) => move.isKingsideCastle() && keepsPin(move)) ??
       replies.find(keepsPin);
     if (proof) {
-      const next = reviewVariation({ ...state, knight }, proof);
-      const pin = kingAlignment(new Chess(next.fen), knight);
+      const next = reviewVariation({ ...state, pinSubject: target }, proof);
+      const pin = kingAlignment(new Chess(next.fen), target);
       if (pin)
         return {
           ...next,
-          answer: `It was ${sideName(proof.color)} to move. After ${proof.san}, ${sideName(piece.color)} has no legal move from ${knight}.`,
+          answer: `It was ${sideName(proof.color)} to move. After ${proof.san}, ${sideName(piece.color)} has no legal move from ${target}.`,
           evidence: alignmentEvidence(pin),
         };
     }
   }
 
   const pinned = alignment?.blockers.length === 0;
-  if (!alignment)
-    return {
-      ...answer(state, `${namedKnight} has no pin to its king.`),
-      knight,
-    };
-  const source = board.get(alignment.source);
-  const blocks = alignment.blockers.map((square) => {
-    const blocker = board.get(square);
-    return blocker ? `the ${PIECE_NAME[blocker.type]} on ${square}` : square;
-  });
-  // Choose a verified example that stays closest to the knight's own king.
+  const source = alignment && board.get(alignment.source);
+  const attacker = source ? PIECE_NAME[source.type] : "attacker";
+  const blocks =
+    alignment?.blockers.map((square) => {
+      const blocker = board.get(square);
+      return blocker ? `the ${PIECE_NAME[blocker.type]} on ${square}` : square;
+    }) ?? [];
+  const detail = !alignment
+    ? `${namedPiece} has no pin to its king.`
+    : pinned
+      ? `${namedPiece} shields the king on ${alignment.king} from the ${attacker} on ${alignment.source}.`
+      : `The ${attacker} on ${alignment.source} attacks ${namedPiece}, but ${joinedAnd(blocks)} ${blocks.length === 1 ? "blocks" : "block"} the line to ${alignment.king}.`;
+  const correction =
+    options.blocker &&
+    alignment &&
+    !alignment.blockers.includes(options.blocker)
+      ? `${options.blocker} does not block this line. `
+      : "";
+  const destination = options.destination;
   const distance = (a: Square, b: Square) =>
     Math.abs(a.charCodeAt(0) - b.charCodeAt(0)) +
     Math.abs(Number(a[1]) - Number(b[1]));
-  const escape = escapes.toSorted(
-    (a, b) => distance(a.to, alignment.king) - distance(b.to, alignment.king),
-  )[0];
-  const detail = pinned
-    ? `${namedKnight} shields the king on ${alignment.king} from the ${source ? PIECE_NAME[source.type] : "attacker"} on ${alignment.source}.`
-    : `The ${source ? PIECE_NAME[source.type] : "attacker"} on ${alignment.source} attacks ${namedKnight}, but ${joinedAnd(blocks)} ${blocks.length === 1 ? "blocks" : "block"} the line to ${alignment.king}.`;
-  const correction =
-    claimedBlocker && !alignment.blockers.includes(claimedBlocker)
-      ? `${claimedBlocker} does not block this line. `
+  const example = destination
+    ? legal.find(({ to }) => to === destination)
+    : alignment &&
+      legal.toSorted(
+        (a, b) =>
+          distance(a.to, alignment.king) - distance(b.to, alignment.king),
+      )[0];
+  if (example) {
+    const reason = pinned
+      ? example.to === alignment.source
+        ? ` because it captures the pinning ${attacker}`
+        : ` because the ${PIECE_NAME[piece.type]} stays on the line`
       : "";
+    const evidence = alignment
+      ? alignmentEvidence(alignment)
+      : { squares: [target], arrows: [] };
+    return {
+      ...answer(
+        state,
+        correction +
+          (destination ? "" : detail + " ") +
+          `${example.san} is legal${reason}.`,
+      ),
+      pinSubject: target,
+      evidence: destination
+        ? {
+            squares: [...new Set([...evidence.squares, destination])],
+            arrows: [
+              ...evidence.arrows,
+              { from: target, to: destination, kind: "preview" },
+            ],
+          }
+        : evidence,
+    };
+  }
+
+  let moveDetail = "";
+  if (destination) {
+    if (board.turn() !== piece.color) {
+      moveDetail = ` ${sideName(board.turn())} is to move here.`;
+    } else {
+      const exposed = pinned && new Chess(board.fen());
+      if (exposed) exposed.remove(alignment.source);
+      moveDetail =
+        exposed &&
+        exposed
+          .moves({ square: target, verbose: true })
+          .some(({ to }) => to === destination)
+          ? ` Moving to ${destination} would expose the king on ${alignment.king}.`
+          : ` There is no legal move from ${target} to ${destination} here.`;
+    }
+  } else if (pinned && options.asksToLeave && board.turn() === piece.color) {
+    moveDetail = ` There is no legal move from ${target} here.`;
+  }
   return {
-    ...answer(
-      state,
-      correction + detail + (escape ? ` ${escape.san} is legal.` : ""),
-    ),
-    knight,
-    evidence: alignmentEvidence(alignment),
+    ...answer(state, correction + detail + moveDetail),
+    pinSubject: target,
+    evidence: alignment ? alignmentEvidence(alignment) : undefined,
   };
 }

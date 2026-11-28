@@ -187,6 +187,12 @@ export function GameWatchScreen({
     ? (discussion?.position ?? { fen: frame.fen })
     : undefined;
   const chess = position ? new Chess(position.fen) : undefined;
+  const viewer =
+    game.playerColor === "white"
+      ? "w"
+      : game.playerColor === "black"
+        ? "b"
+        : undefined;
   const legal =
     chess && position?.selected
       ? chess.moves({ square: position.selected, verbose: true })
@@ -232,7 +238,7 @@ export function GameWatchScreen({
     if (!frame || !position || !chess) return;
     cancelQuestion();
     const text = input.slice(0, 500);
-    const local = answerReviewQuestion(position, frame.fen, text);
+    const local = answerReviewQuestion(position, frame.fen, text, viewer);
     const fallback = local ?? {
       ...position,
       answer: REVIEW_QUESTION_FALLBACK,
@@ -240,7 +246,7 @@ export function GameWatchScreen({
       showEvidence: false,
     };
     if (
-      (local && (!local.awaitingKnight || !position.knight)) ||
+      (local && (!local.awaitingPin || !position.pinSubject)) ||
       !navigator.onLine ||
       !interpretQuestion
     ) {
@@ -275,13 +281,14 @@ export function GameWatchScreen({
         source,
         fen: position.fen,
         sideToMove: sideName(chess.turn()),
+        playerSide: viewer ? sideName(viewer) : undefined,
         branch: position.move ? "preview" : "replay",
         replayPly: ply,
         lastMoveSan: move?.san,
         comparisonMoves,
         shownMoves: shownMoves.map(({ lan, san }) => ({ uci: lan, san })),
         selectedSquare: position.selected,
-        referencedKnight: position.knight,
+        referencedPinSubject: position.pinSubject,
         referencedConcept: position.concept,
         comparisonSteps: comparison
           ? (["played", "alternative"] as const).flatMap((branch) =>
@@ -434,12 +441,20 @@ export function GameWatchScreen({
 
   function selectBoardSquare(target: Square) {
     if (!position || !chess || !frame) return;
-    if (position.awaitingKnight && chess.get(target)?.type === "n") {
+    const piece = chess.get(target);
+    if (
+      position.awaitingPin &&
+      piece &&
+      piece.type !== "k" &&
+      (position.awaitingPin.piece === undefined ||
+        position.awaitingPin.piece === piece.type)
+    ) {
       updateDiscussion(
         answerReviewQuestion(
           { ...position, selected: target },
           frame.fen,
           target,
+          viewer,
         ),
       );
       return;

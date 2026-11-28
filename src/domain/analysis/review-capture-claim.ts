@@ -113,10 +113,38 @@ export function checkCaptureClaim(
   const pinner = alignment && board.get(alignment.source);
   const caption = `The ${PIECE_NAME[piece.type]} on ${attacker} attacks ${target}, but it can’t capture there.`;
   const attack: BoardArrow = { from: attacker, to: target, kind: "attack" };
+  const moved = new Chess(board.fen());
+  moved.remove(attacker);
+  moved.put(piece, target);
+  if (piece.type === "k") {
+    const enemy = opponent(piece.color);
+    const side = enemy === "w" ? "White" : "Black";
+    const defenders = moved
+      .attackers(target, enemy)
+      .flatMap((square) => {
+        const defender = moved.get(square);
+        return defender
+          ? [{ square, label: `${PIECE_NAME[defender.type]} on ${square}` }]
+          : [];
+      })
+      .slice(0, 2);
+    const [defender] = defenders;
+    if (defender)
+      return {
+        text: `The king on ${attacker} can’t take the ${PIECE_NAME[targetPiece.type]} on ${target}. ${
+          defenders.length === 1
+            ? `${side}’s ${defender.label} guards ${target}.`
+            : `${side}’s ${joinedAnd(defenders.map(({ label }) => label))} guard ${target}.`
+        }`,
+        squares: [attacker, target, ...defenders.map(({ square }) => square)],
+        arrows: defenders.map(({ square }) => ({
+          from: square,
+          to: target,
+          kind: "attack",
+        })),
+      };
+  }
   if (alignment && pinner && alignment.blockers.length === 0) {
-    const moved = new Chess(board.fen());
-    moved.remove(attacker);
-    moved.put(piece, target);
     if (
       moved
         .attackers(alignment.king, opponent(piece.color))

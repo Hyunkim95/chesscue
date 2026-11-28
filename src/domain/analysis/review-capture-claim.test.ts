@@ -25,4 +25,17 @@ describe("checking a capture on the displayed board", () => {
     expect(answer.text).toBe("There is no legal capture from f5 onto g5.");
     expect(answer.arrows).toEqual([]);
   });
+
+  it("checks the defender after the hypothetical king capture opens a line", () => {
+    const board = new Chess("k7/8/8/8/r4Kp1/8/8/8 w - - 0 1");
+    expect(board.attackers("g4", "b")).not.toContain("a4");
+    const answer = checkCaptureClaim(board, "g4", "f4");
+    expect(answer.text).toContain("Black’s rook on a4 guards g4");
+    expect(answer.arrows).toContainEqual({
+      from: "a4",
+      to: "g4",
+      kind: "attack",
+    });
+    expect(board.get("f4")?.type).toBe("k");
+  });
 });
