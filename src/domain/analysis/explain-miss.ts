@@ -17,6 +17,7 @@ import {
 } from "./board-relations";
 import { isMateScore } from "./classify-experiment";
 import { sacrificeThreat } from "./sacrifice-threat";
+import { readingMemo } from "../shared/reading-memo";
 
 // Explains a missed tactic from a checked line without a language model. Every
 // sentence restates a relation chess.js found by replaying the line. The
@@ -508,20 +509,16 @@ function winsWithin(
 // least two points of material, or nothing (a quiet line). The material is
 // counted once it settles, like the explanations' (TACTIC_LINE_VERSION).
 // A pure reading of an immutable line, asked again for the same moment on
-// every screen: cached so a refresh does not replay every game's lines.
-const TACTIC_CACHE_SIZE = 4_096;
-const tacticCache = new Map<string, "mate" | "material" | undefined>();
+// every screen: remembered, and primed by the snapshot worker.
+export const tacticMemo = readingMemo<"mate" | "material" | undefined>(8_192);
 
 export function tacticKind(
   fen: string,
   line: readonly string[],
 ): "mate" | "material" | undefined {
-  const key = `${fen}|${line.join(" ")}`;
-  if (tacticCache.has(key)) return tacticCache.get(key);
-  const kind = readTacticKind(fen, line);
-  if (tacticCache.size >= TACTIC_CACHE_SIZE) tacticCache.clear();
-  tacticCache.set(key, kind);
-  return kind;
+  return tacticMemo.read(`${fen}|${line.join(" ")}`, () =>
+    readTacticKind(fen, line),
+  );
 }
 
 function readTacticKind(
