@@ -7,6 +7,7 @@ import {
   createNanoQuestionRouter,
   FLASH_ROUTER_MODEL,
   parseDangerReading,
+  parseLineSplit,
 } from "./question-routers";
 
 const { generate, model } = vi.hoisted(() => ({
@@ -181,4 +182,25 @@ it("asks Flash through Firebase AI Logic in the cloud, with no player key", asyn
   });
   expect(fetch).not.toHaveBeenCalled();
   expect(router.model).toBe("Gemini Flash");
+});
+
+it("accepts only a bounded list of tagged parts as a line split", () => {
+  expect(
+    parseLineSplit(
+      '{"parts":[{"text":"knight e6 check","kind":"speaker-move"},{"text":"he takes","kind":"opponent-move"}]}',
+    ),
+  ).toEqual([
+    { text: "knight e6 check", kind: "speaker-move" },
+    { text: "he takes", kind: "opponent-move" },
+  ]);
+  expect(parseLineSplit('{"parts":[]}')).toBeUndefined();
+  expect(
+    parseLineSplit('{"parts":[{"text":"knight e6","kind":"move"}]}'),
+  ).toBeUndefined();
+  expect(
+    parseLineSplit(
+      '{"parts":[{"text":"knight e6","kind":"speaker-move","move":"Ne6"}]}',
+    ),
+  ).toBeUndefined();
+  expect(parseLineSplit("knight e6 | speaker-move")).toBeUndefined();
 });

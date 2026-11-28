@@ -22,6 +22,9 @@ export type TodayState =
       readonly origin: "game" | "puzzle";
       // What the player is working towards, such as "One move here wins material."
       readonly prompt: string;
+      // "Calculate it": the player gives the whole line before playing
+      // (owner decision, 29 November 2026).
+      readonly calculate?: boolean;
     }
   | { readonly kind: "warm-up"; readonly fen: string; readonly prompt: string }
   | { readonly kind: "caught-up" };
@@ -199,7 +202,11 @@ export function TodayScreen({
       >
         <header className="today__head">
           <h1 id="today-title" className="today__eyebrow">
-            {warmUp ? "Warm-up position" : "Today's position"}
+            {warmUp
+              ? "Warm-up position"
+              : state.calculate
+                ? "Calculate it"
+                : "Today's position"}
           </h1>
           <span className="today__source">
             {warmUp ? "A classic to start with" : state.sourceLabel}
@@ -221,11 +228,13 @@ export function TodayScreen({
           <RookBubble tone="muted">
             {warmUp
               ? "Bring me one of your games and I'll find the moments worth a second look."
-              : state.origin === "puzzle"
-                ? "Same idea as one you missed. Have a go."
-                : state.returning
-                  ? "This one came back. Have another look."
-                  : "This one's from your game. I think you'll like it."}
+              : state.calculate
+                ? "There's a line here. Give me your moves and his replies before you play."
+                : state.origin === "puzzle"
+                  ? "Same idea as one you missed. Have a go."
+                  : state.returning
+                    ? "This one came back. Have another look."
+                    : "This one's from your game. I think you'll like it."}
           </RookBubble>
         </RookSays>
         {warmUp ? (
@@ -248,7 +257,7 @@ export function TodayScreen({
           </>
         ) : (
           <Button wide onClick={onPlay}>
-            Play it
+            {state.calculate ? "Calculate it" : "Play it"}
           </Button>
         )}
         {strip}

@@ -1,3 +1,4 @@
+import { isCalculateLine } from "../../domain/session/calculate";
 import { Chess } from "chess.js";
 
 import type {
@@ -82,6 +83,9 @@ export function pickGameReviewMoment(
 const GAME_LINE_PLIES = 6;
 
 // A position from the player's own game, with Stockfish's verified line.
+// The goal of a Calculate puzzle: the line, not the prize.
+export const CALCULATE_PROMPT = "Find the line: your moves and his replies.";
+
 export function momentFromGame(
   observed: ObservedMove,
   units: ReadonlyMap<string, UnitCopy>,
@@ -123,8 +127,15 @@ export function momentFromGame(
       .toSorted((a, b) => a.ply - b.ply)
       .map(({ uci }) => uci),
   });
+  // A short forcing line from the player's own game is calculated, not
+  // spotted (owner decision, 29 November 2026).
+  const calculate =
+    danger === undefined &&
+    goal.kind !== "plan" &&
+    isCalculateLine(exercise.fen, line);
   return {
     id: gameMomentId(observed),
+    ...(calculate ? { calculate: true } : {}),
     fen: exercise.fen,
     bestUci,
     bestCp: best.evaluationCp,
@@ -139,7 +150,14 @@ export function momentFromGame(
       ? sanFor(exercise.fen, nonSolution.uci)
       : undefined,
     ideaName: units.get(unitId)?.title,
-    ...goalFields(goal),
+    ...goalFields(
+      calculate
+        ? {
+            kind: goal.kind === "mate" ? "mate" : "material",
+            prompt: CALCULATE_PROMPT,
+          }
+        : goal,
+    ),
     unitId,
     source: { kind: "game", gameId: observed.game.id, ply: observed.ply },
     ...(danger ? { danger } : {}),

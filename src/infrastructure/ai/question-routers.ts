@@ -8,6 +8,8 @@ import {
   type QuestionContext,
   type QuestionIntent,
   type QuestionRouter,
+  type SpokenLinePart,
+  spokenPartKinds,
 } from "../../application/route-question/question-router";
 import { cloudGemini, hasCloudGemini } from "./cloud-gemini";
 
@@ -51,6 +53,69 @@ const VOICE_SYSTEM = [
   "Choose clarify-move when the player wants to play a move but hasn't identified a unique legal move, if that choice is available.",
   "Return none for anything that doesn't clearly match one available action.",
 ].join(" ");
+
+// "Say your line" (research_notes/say-your-line): Nano cut unpunctuated
+// speech into moves well enough that, with code reading each part on the
+// board and up to five tries, 14 of 20 lines read exactly and none wrongly.
+// The words are copied, never rewritten; code checks the copy.
+const LINE_SYSTEM = [
+  "A chess player describes a line out loud. The text may have no punctuation.",
+  "Split it into parts, one part per move, in order, copying the player's words exactly. Do not change, add or drop words.",
+  "Keep words that describe a move in that move's part, such as 'with check' or 'attacking the queen'.",
+  "Tag each part: speaker-move (the player's own move), opponent-move (the reply they expect from the other side, often 'he ...'), or comment (words that are not a move, such as 'I fork' or 'threatening mate').",
+  'Example input: bishop takes h7 check king takes knight g5 check he goes back to g8 then queen h5. Example output: {"parts":[{"text":"bishop takes h7 check","kind":"speaker-move"},{"text":"king takes","kind":"opponent-move"},{"text":"knight g5 check","kind":"speaker-move"},{"text":"he goes back to g8","kind":"opponent-move"},{"text":"then queen h5","kind":"speaker-move"}]}',
+].join(" ");
+
+// Bounded so a runaway answer stops early: a spoken line is a few moves.
+const MAX_LINE_PARTS = 12;
+const MAX_PART_LENGTH = 80;
+const lineConstraint = {
+  type: "object",
+  properties: {
+    parts: {
+      type: "array",
+      maxItems: MAX_LINE_PARTS,
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string", maxLength: MAX_PART_LENGTH },
+          kind: { type: "string", enum: [...spokenPartKinds] },
+        },
+        required: ["text", "kind"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["parts"],
+  additionalProperties: false,
+} as const;
+
+const lineSchema = z
+  .object({
+    parts: z
+      .array(
+        z
+          .object({
+            text: z.string().min(1).max(MAX_PART_LENGTH),
+            kind: z.enum(spokenPartKinds),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_LINE_PARTS),
+  })
+  .strict();
+
+export function parseLineSplit(
+  text: string,
+): readonly SpokenLinePart[] | undefined {
+  try {
+    const checked = lineSchema.safeParse(JSON.parse(text));
+    return checked.success ? checked.data.parts : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const responseSchema = z.object({ intent: z.enum(questionIntents) }).strict();
 const responseConstraint = {
@@ -221,6 +286,10 @@ function router(generate: Generate | undefined): QuestionRouter | undefined {
         signal,
       );
       return answer === undefined ? undefined : parseHintPick(answer, ids);
+    },
+    async splitLine(text, signal) {
+      const answer = await ask(LINE_SYSTEM, lineConstraint, text, signal);
+      return answer === undefined ? undefined : parseLineSplit(answer);
     },
     async routeVoice(context, signal) {
       const ids = [

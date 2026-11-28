@@ -29,6 +29,7 @@ export function momentRecord({
     outcome: result.outcome,
     helped: result.helped,
     explorations: result.explorations,
+    ...(result.calculation ? { calculation: result.calculation } : {}),
     completedAt: completedAt.toISOString(),
   };
 }

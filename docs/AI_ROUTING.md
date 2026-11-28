@@ -26,15 +26,22 @@ Evidence, 28 November 2026 (`research_notes/why-explanations/scorecard.md`, 20 p
 
 Each task goes to the model measured to do it, and Rook says plainly when that model is missing; models never switch silently.
 
-| The player asks                            | Read by                                                                              | Why                                                  |
-| ------------------------------------------ | ------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| A question naming a move ("why not Qxg5?") | Code                                                                                 | Notation is read without a model                     |
-| A clear question in words ("any hints?")   | Gemini Nano, then Flash on the player's key only if Nano is missing or has no answer | Nano routed 28/30 (research_notes/rook-intent-spike) |
-| A threat question                          | Code's threat scan                                                                   | Checked on the board                                 |
-| An open question ("what's going on here?") | Gemini Flash on the player's key                                                     | Reasoning Nano cannot do                             |
-| Spot the danger, picking a hint            | Gemini Nano                                                                          | A choice from a list code built                      |
+| The player asks                            | Read by                                                                                               | Why                                                                         |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| A question naming a move ("why not Qxg5?") | Code                                                                                                  | Notation is read without a model                                            |
+| A clear question in words ("any hints?")   | Gemini Nano, then Flash on the player's key only if Nano is missing or has no answer                  | Nano routed 28/30 (research_notes/rook-intent-spike)                        |
+| A threat question                          | Code's threat scan                                                                                    | Checked on the board                                                        |
+| An open question ("what's going on here?") | Gemini Flash on the player's key                                                                      | Reasoning Nano cannot do                                                    |
+| Spot the danger, picking a hint            | Gemini Nano                                                                                           | A choice from a list code built                                             |
+| A Calculate line in words                  | Code reads every move; Firebase AI Logic hybrid (Nano first) only cuts unpunctuated speech into parts | Nano split 14/20 spoken lines exactly, 0 wrong, with code checking each cut |
 
 Every answer's label names the model. After a question Nano read, an "Ask Flash" chip re-reads it with Flash when the key is saved and the player is online. Without the model a question needs, Rook says so ("I'd need your Gemini key to answer that in words…").
+
+## Calculate it: Nano cuts speech, code reads moves (owner decision, 29 November 2026)
+
+In a Calculate puzzle the player says their whole line. Code splits punctuated text and reads each part as one legal move on the board as it changes. Speech recognition returns little punctuation, so when code cannot read every part, the hybrid reader cuts the words into one part per move, tagged as the player's move, an expected reply or a comment. A cut counts only when every part copies the player's words and code reads each part to exactly one legal move; otherwise the reader is asked again, up to five times. The model never names a move.
+
+Evidence, 29 November 2026 (20 spoken-style lines from 10 KPI positions, Chrome 158, regular profile): Nano choosing moves from the legal list read 5/20 lines; Nano filling a piece, square and capture form read 5-8/20; rules read 14/20 punctuated lines but 0/20 without punctuation; Nano cutting unpunctuated speech, verified by code with up to five tries, read 14/20 exactly with no wrong line (median 4 s). One free-text request froze Chrome's on-device model until restart, so every call has an 8 s timeout and bounded output, a request with no answer is not retried, and offline without Nano the reader is not asked.
 
 ## Open questions: Flash from the board's facts
 

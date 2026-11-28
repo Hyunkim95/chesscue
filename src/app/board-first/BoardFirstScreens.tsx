@@ -20,6 +20,7 @@ import { readDanger } from "../../application/route-question/read-danger";
 import { routeNanoFirst } from "../../application/route-question/route-nano-first";
 import { routeQuestion } from "../../application/route-question/route-question";
 import type { QuestionRouter } from "../../application/route-question/question-router";
+import type { LineSplitPort } from "../../application/run-moment/read-line";
 import type { WhyInput } from "../../domain/analysis/why-packet";
 import type { ObservedMove } from "../../domain/curriculum/game-drill";
 import {
@@ -168,6 +169,22 @@ async function questionRouters(): Promise<{
     return {};
   }
 }
+
+// "Say your line": the hybrid reader cuts unpunctuated speech into moves
+// (Nano on the device, the cloud elsewhere). Code reads every move.
+let lastLineModel = "Gemini Nano";
+const lineSplitter: LineSplitPort = {
+  get model() {
+    return lastLineModel;
+  },
+  async splitLine(text, signal) {
+    const { device } = await questionRouters();
+    if (!device?.splitLine || signal.aborted) return undefined;
+    const parts = await device.splitLine(text, signal);
+    lastLineModel = device.model;
+    return parts;
+  },
+};
 
 let whyModule:
   | Promise<{ readonly createFlashWhyWriter: () => WhyWriter | undefined }>
@@ -440,6 +457,7 @@ export function BoardFirstScreens({
             "Is there something here?",
           returning: pick.kind === "returning",
           origin: "game",
+          calculate: todayMoment?.calculate === true,
         }
       : pick.kind === "similar"
         ? {
@@ -694,6 +712,8 @@ export function BoardFirstScreens({
                     })
                 : undefined
             }
+            // Offline with no on-device model, a request only waits.
+            splitLine={online || nanoReady ? lineSplitter : undefined}
             routeVoice={async (context, signal) => {
               const cancelled = () => signal.aborted;
               const { device, cloud } = await questionRouters();

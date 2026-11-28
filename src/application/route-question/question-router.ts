@@ -49,6 +49,20 @@ export interface VoiceContext {
   }[];
 }
 
+// "Say your line": one part of the player's words per move, copied as said,
+// tagged with whose move it describes. Code checks the copy and reads every
+// move itself; the model never names a move.
+export const spokenPartKinds = [
+  "speaker-move",
+  "opponent-move",
+  "comment",
+] as const;
+
+export interface SpokenLinePart {
+  readonly text: string;
+  readonly kind: (typeof spokenPartKinds)[number];
+}
+
 // What a danger reading names: one of the supplied fact ids, or none.
 export const NO_DANGER = "none";
 
@@ -78,4 +92,10 @@ export interface QuestionRouter {
     context: VoiceContext,
     signal: AbortSignal,
   ): Promise<string | undefined>;
+  // Cuts the words of a spoken line into one part per move. undefined when
+  // the model is unavailable, fails or returns anything else.
+  splitLine?(
+    text: string,
+    signal: AbortSignal,
+  ): Promise<readonly SpokenLinePart[] | undefined>;
 }

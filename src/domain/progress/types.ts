@@ -1,7 +1,11 @@
 // Frozen contract (ENGINEERING.md §17.2). Change it only through the lead
 // agent, and update §17.2 in the same commit.
 import type { ObservedMove } from "../curriculum/game-drill";
-import type { FeedbackTier, MomentOutcome } from "../session/types";
+import type {
+  Calculation,
+  FeedbackTier,
+  MomentOutcome,
+} from "../session/types";
 
 // One completed position. Stored immutably in the momentAttempts store;
 // every progress value is derived from these records.
@@ -19,6 +23,10 @@ export interface MomentAttemptRecord {
   readonly helped: boolean;
   // Distinct tries, previews and questions.
   readonly explorations: number;
+  // A Calculate puzzle (owner decision, 29 November 2026): the last line the
+  // player gave, as UCI moves from the position, and whether Stockfish agreed
+  // with every move in it. A line that held first time is spotted.
+  readonly calculation?: Calculation;
   // ISO 8601 timestamp.
   readonly completedAt: string;
 }

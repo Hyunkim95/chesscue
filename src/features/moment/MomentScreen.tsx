@@ -1,4 +1,4 @@
-import { Chess, SQUARES, type Square } from "chess.js";
+import { Chess, SQUARES, type Move, type Square } from "chess.js";
 import {
   useEffect,
   useLayoutEffect,
@@ -22,6 +22,16 @@ import type {
   PositionAnalysis,
 } from "../../application/analyze-game/analysis-engine";
 import type { VoiceContext } from "../../application/route-question/question-router";
+import {
+  checkLine,
+  MIN_LINE_PLIES,
+} from "../../application/run-moment/check-line";
+import {
+  continueSpokenLine,
+  readSpokenLine,
+  type LineReading,
+  type LineSplitPort,
+} from "../../application/run-moment/read-line";
 import type { AssessPosition } from "../../application/analyze-game/assess-position";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
 import {
@@ -51,6 +61,19 @@ import {
 } from "../../domain/game/exploration-intent";
 import type { MomentAttemptRecord } from "../../domain/progress/types";
 import { attemptXp } from "../../domain/progress/xp";
+import {
+  CALCULATE_START,
+  chooseLine,
+  confirmLine,
+  LINE_HOLDS,
+  LINE_TAG,
+  LINE_TOO_SHORT,
+  lineBreaks,
+  lineMarks,
+  playedOutLine,
+  splitLabel,
+  unreadLine,
+} from "./say-line";
 import { chipsFor, type SanMove } from "../../domain/session/chips";
 import type { MomentGoal } from "../../domain/session/moment-goal";
 import type { PositionInput } from "../../domain/analysis/position-packet";
@@ -74,6 +97,7 @@ import {
 } from "../../domain/session/session";
 import type {
   Attempt,
+  Calculation,
   Chip,
   FeedbackTier,
   MomentResult,
@@ -97,7 +121,11 @@ import {
   Ring,
   Sheet,
 } from "../../shared/ui/primitives";
-import { ChessBoard, type BoardOutline } from "../board/ChessBoard";
+import {
+  ChessBoard,
+  type BoardBadge,
+  type BoardOutline,
+} from "../board/ChessBoard";
 import { departureBadges } from "../board/departure-badges";
 import { useEvalBar } from "../board/use-eval-bar";
 import {
@@ -139,6 +167,9 @@ export interface MomentSpec extends MomentPosition {
   readonly previousMove?:
     | { readonly fen: string; readonly uci: string }
     | undefined;
+  // "Calculate it": the player gives the whole line before anything is
+  // played (owner decision, 29 November 2026). Absent on a Spot puzzle.
+  readonly calculate?: true | undefined;
 }
 
 interface BoardView {
@@ -152,7 +183,22 @@ interface BoardView {
   readonly control?: StoryFrame["control"];
   // The piece a "Why does it work?" storyboard is heading for.
   readonly goal?: StoryGoal | undefined;
+  // Numbers on the squares of a spoken line.
+  readonly badges?: readonly BoardBadge[] | undefined;
 }
+
+// "Say your line" (owner decision, 29 November 2026): the player says a
+// whole line, confirms what Rook read, and Stockfish checks every move.
+type LineMode =
+  | { readonly kind: "off" }
+  | { readonly kind: "listening" }
+  | {
+      readonly kind: "choose";
+      readonly reading: Extract<LineReading, { kind: "choose" }>;
+    }
+  | { readonly kind: "confirm"; readonly moves: readonly Move[] }
+  | { readonly kind: "broke" }
+  | { readonly kind: "held" };
 
 interface Say {
   readonly text: ReactNode;
@@ -498,6 +544,7 @@ export function MomentScreen({
   readsAloud = false,
   readDanger,
   pickHint,
+  splitLine,
   explainWhy,
   answerOpen,
   models,
@@ -558,6 +605,9 @@ export function MomentScreen({
   readonly pickHint?:
     | ((text: string, signal: AbortSignal) => Promise<HintPick | undefined>)
     | undefined;
+  // "Say your line": the hybrid model cuts unpunctuated speech into moves.
+  // Absent without a model; code still reads a punctuated or typed line.
+  readonly splitLine?: LineSplitPort | undefined;
   // Online: why the move is good, written from checked facts and checked
   // again before it is returned. undefined keeps the code caption.
   readonly explainWhy?:
@@ -617,7 +667,9 @@ export function MomentScreen({
   const [say, setSay] = useState<Say>({
     text: danger
       ? spotLine(danger, moment.fen, startSpot)
-      : "Take your time. Look for checks, captures and threats.",
+      : moment.calculate
+        ? CALCULATE_START
+        : "Take your time. Look for checks, captures and threats.",
     mood: "idle",
   });
   const [story, setStory] = useState<Story | undefined>();
@@ -661,6 +713,17 @@ export function MomentScreen({
   }>();
   const [sheet, setSheet] = useState<"celebrate" | "missed" | undefined>();
   const [saveError, setSaveError] = useState(false);
+  // "Calculate it": the puzzle opens ready for the player's line.
+  const calculating = moment.calculate === true;
+  const [line, setLine] = useState<LineMode>(
+    calculating ? { kind: "listening" } : { kind: "off" },
+  );
+  // The line the player is playing out on the board, for both sides.
+  const [built, setBuilt] = useState<readonly Move[]>([]);
+  // The last line checked; a line that held is kept over a later one.
+  const [calculation, setCalculation] = useState<Calculation | undefined>();
+  const withCalculation = (outcome: MomentResult): MomentResult =>
+    calculation ? { ...outcome, calculation } : outcome;
   // The last "X is better than Y" Rook said, for "How sure?".
   const [claim, setClaim] = useState<Claim | undefined>();
   // Created in the effect so StrictMode's mount, unmount and remount leaves a
@@ -1630,6 +1693,14 @@ export function MomentScreen({
 
   function reset() {
     setClaim(undefined);
+    setBuilt([]);
+    setLine((current) =>
+      current.kind === "held"
+        ? current
+        : calculating
+          ? { kind: "listening" }
+          : { kind: "off" },
+    );
     if (spotActive) {
       showSpot(spot);
       return;
@@ -1662,16 +1733,210 @@ export function MomentScreen({
     openStory({ ...answerStory, mood: "warm" });
   }
 
-  async function finish(kind: "finish" | "finish-spot"): Promise<boolean> {
+  // Only a Calculate puzzle takes a line; a Spot puzzle stays an unaided
+  // test (owner decision, 29 November 2026).
+  const lineAvailable = calculating && solving;
+
+  function startLine() {
+    setChoices(undefined);
+    setConfirm(undefined);
+    setVoiceOffer(undefined);
+    setStory(undefined);
+    setClaim(undefined);
+    setBuilt([]);
+    setLine({ kind: "listening" });
+    setView({ ...start, arrows: ghostArrows(attempts), outlines: [] });
+    setSay({ text: CALCULATE_START, mood: "idle" });
+    narration.cancel();
+    // The microphone stays the player's choice: they type, or tap Speak.
+  }
+
+  function stopLine() {
+    setBuilt([]);
+    setLine(calculating ? { kind: "listening" } : { kind: "off" });
+    if (listening) voice.cancel();
+    setView({ ...start, arrows: ghostArrows(attempts), outlines: [] });
+    setSay({
+      text: "Your move. Look for checks, captures and threats.",
+      mood: "idle",
+    });
+  }
+
+  function showLineReading(reading: LineReading) {
+    const understood = splitLabel(reading.by);
+    const marks = lineMarks(reading.moves);
+    setView({
+      ...start,
+      arrows: marks.arrows,
+      outlines: [],
+      badges: marks.badges,
+      previewTag: reading.moves.length > 0 ? LINE_TAG : undefined,
+    });
+    switch (reading.kind) {
+      case "line":
+        if (reading.moves.length < MIN_LINE_PLIES) {
+          setLine({ kind: "listening" });
+          setSay({ text: LINE_TOO_SHORT, mood: "hmm", understood });
+          return;
+        }
+        setLine({ kind: "confirm", moves: reading.moves });
+        setSay({ text: confirmLine(reading.moves), mood: "idle", understood });
+        return;
+      case "choose":
+        setLine({ kind: "choose", reading });
+        setSay({ text: chooseLine(reading.part), mood: "hmm", understood });
+        return;
+      case "unread":
+        setLine({ kind: "listening" });
+        setSay({ text: unreadLine(reading.part), mood: "hmm", understood });
+        return;
+    }
+  }
+
+  // A move on the board while calculating adds to the line, for either side.
+  function buildLine(fen: string, uci: string) {
+    let move: Move;
+    try {
+      move = new Chess(fen).move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+      });
+    } catch {
+      return;
+    }
+    const moves = [...(fen === moment.fen ? [] : built), move];
+    showBuilt(moves);
+  }
+
+  function showBuilt(moves: readonly Move[]) {
+    setBuilt(moves);
+    setSelected(undefined);
+    const last = moves.at(-1);
+    if (!last) {
+      startLine();
+      return;
+    }
+    const marks = lineMarks(moves);
+    setView({
+      fen: last.after,
+      lastMoveUci: last.lan,
+      animate: true,
+      arrows: marks.arrows,
+      outlines: [],
+      badges: marks.badges,
+      previewTag: LINE_TAG,
+    });
+    setLine({ kind: "confirm", moves });
+    setSay({ text: playedOutLine(moves), mood: "idle" });
+  }
+
+  async function readLine(text: string) {
+    setBuilt([]);
+    const signal = controller.current.signal;
+    const reading = await whileBusy(
+      readSpokenLine({ text, fen: moment.fen, splitter: splitLine, signal }),
+    );
+    if (!signal.aborted) showLineReading(reading);
+  }
+
+  async function checkMyLine(moves: readonly Move[]) {
+    const uci = moves.map(({ lan }) => lan);
+    const explore: SessionEvent = {
+      kind: "explore",
+      key: `line:${uci.join(" ")}`,
+    };
+    // Nothing else changes the session while the line is checked.
+    const before = session;
+    const signal = controller.current.signal;
+    const checked = await whileBusy(
+      checkLine({
+        position: moment,
+        line: uci,
+        analyze: analyzePosition,
+        signal,
+      }),
+    );
+    if (signal.aborted) return;
+    if (!checked.ok) {
+      setSay({ text: "I couldn’t check that line. Try again.", mood: "hmm" });
+      return;
+    }
+    if (checked.value.kind !== "holds") send(explore);
+    const verdict = checked.value;
+    if (verdict.kind === "too-short") {
+      setLine({ kind: "listening" });
+      setSay({ text: LINE_TOO_SHORT, mood: "hmm" });
+      return;
+    }
+    if (verdict.kind === "holds") {
+      setCalculation({ line: uci, holds: true });
+      setLine({ kind: "held" });
+      const [first] = moves;
+      // The held line is the find: its first move is the try. With no
+      // broken line or hint before it, it is spotted.
+      if (first) {
+        // The try already counts as one exploration; the line is that try.
+        const solved = advanceSession(before, {
+          kind: "try",
+          attempt: { uci: first.lan, san: first.san, tier: "best" },
+        });
+        setSession(solved);
+        void celebrate("finish", solved);
+      }
+      const last = moves.at(-1);
+      setView({
+        fen: last?.after ?? moment.fen,
+        lastMoveUci: last?.lan,
+        animate: true,
+        arrows: [],
+        outlines: [],
+        previewTag: LINE_TAG,
+      });
+      setSay({ text: LINE_HOLDS, mood: "happy" });
+      return;
+    }
+    setCalculation((current) =>
+      current?.holds ? current : { line: uci, holds: false },
+    );
+    // A broken line costs nothing, but the next line is a retry.
+    send({ kind: "help" });
+    setBuilt([]);
+    setLine({ kind: "broke" });
+    const said = moves[verdict.ply];
+    setView({
+      fen: verdict.fen,
+      lastMoveUci: moves[verdict.ply - 1]?.lan,
+      animate: true,
+      arrows: [
+        ...(said ? arrow(said.lan, "ghost-missed") : []),
+        // Rook names and draws only his own reply, never the player's answer.
+        ...(verdict.side === "reply"
+          ? arrow(verdict.engineUci, "engine-best")
+          : []),
+      ],
+      outlines: [],
+      previewTag: LINE_TAG,
+    });
+    setSay({ text: lineBreaks(verdict, moves), mood: "cool" });
+  }
+
+  // `from` is the session to finish, when the caller has just advanced it.
+  async function finish(
+    kind: "finish" | "finish-spot",
+    from: MomentSession = session,
+  ): Promise<boolean> {
     if (busy || (kind === "finish-spot" && spot.kind !== "spotted"))
       return false;
-    const next = advanceSession(session, { kind });
-    if (next === session || next.state.kind !== "done") return false;
+    const next = advanceSession(from, { kind });
+    if (next === from || next.state.kind !== "done") return false;
     setSaveError(false);
     const signal = controller.current.signal;
     try {
       if (trackProgress)
-        await whileBusy(Promise.resolve(onComplete(next.state.result)));
+        await whileBusy(
+          Promise.resolve(onComplete(withCalculation(next.state.result))),
+        );
     } catch {
       if (!signal.aborted) setSaveError(true);
       return false;
@@ -1681,8 +1946,11 @@ export function MomentScreen({
     return true;
   }
 
-  async function celebrate(kind: "finish" | "finish-spot") {
-    if (await finish(kind)) setSheet("celebrate");
+  async function celebrate(
+    kind: "finish" | "finish-spot",
+    from: MomentSession = session,
+  ) {
+    if (await finish(kind, from)) setSheet("celebrate");
   }
 
   function legalAt(fen: string, uci: string): boolean {
@@ -2475,16 +2743,28 @@ export function MomentScreen({
   const boardFen =
     busy || (spotActive && !looking)
       ? undefined
-      : solving
-        ? atStart && !view.previewTag
-          ? moment.fen
-          : exploringMiss
-            ? view.fen
-            : undefined
-        : (branch?.fen ?? rookTurn?.fen ?? view.fen);
+      : calculating &&
+          solving &&
+          (line.kind === "listening" || line.kind === "confirm")
+        ? view.fen
+        : solving
+          ? atStart && !view.previewTag
+            ? moment.fen
+            : exploringMiss
+              ? view.fen
+              : undefined
+          : (branch?.fen ?? rookTurn?.fen ?? view.fen);
 
   function commitBoardMove(fen: string, uci: string) {
     setVoiceOffer(undefined);
+    if (
+      calculating &&
+      solving &&
+      (line.kind === "listening" || line.kind === "confirm")
+    ) {
+      buildLine(fen, uci);
+      return;
+    }
     if (solving && fen === moment.fen) void tryMove(uci);
     else if (branch) void tryFrom(branch, uci);
     else if (rookTurn) void rookAlternative(rookTurn, uci);
@@ -2548,6 +2828,8 @@ export function MomentScreen({
   const tryAgain = !busy && exploringMiss;
   const showReset =
     !busy &&
+    // "Start again" resets a line being given.
+    !(calculating && (line.kind === "confirm" || line.kind === "choose")) &&
     kind !== "done" &&
     sheet === undefined &&
     !tryAgain &&
@@ -2561,7 +2843,7 @@ export function MomentScreen({
   const stepText = stepper ? stepLabel(stepper) : undefined;
   const back = story?.back;
   const missed = attempts.filter((attempt) => attempt.tier !== "best");
-  const xp = result ? attemptXp(result) : 0;
+  const xp = result ? attemptXp(withCalculation(result)) : 0;
   // A plan's goal marks its pieces on the bare starting board while the
   // player is solving; any answer drawn on the board replaces them.
   // Spot the danger draws only what the player found.
@@ -2809,7 +3091,9 @@ export function MomentScreen({
       if (handsFree) setHeardTurn((turn) => turn + 1);
       if (echoOf(text, lastRead.current)) return;
       const message = text.trim().slice(0, 400);
-      if (handsFree) void followVoice(message);
+      if (line.kind === "listening" || line.kind === "confirm")
+        void readLine(message);
+      else if (handsFree) void followVoice(message);
       else void ask(message);
     };
   });
@@ -2918,6 +3202,7 @@ export function MomentScreen({
           previewTag={view.previewTag}
           badges={[
             ...departureBadges(view.arrows),
+            ...(view.badges ?? []),
             ...(view.goal
               ? [
                   {
@@ -3036,6 +3321,15 @@ export function MomentScreen({
                 Hint
               </Pill>
             )}
+            {lineAvailable && line.kind === "broke" && (
+              <Button
+                className="moment__say-line"
+                onClick={startLine}
+                disabled={busy}
+              >
+                ↺ Try another line
+              </Button>
+            )}
             {solving && !spotActive && (
               <>
                 <Pill
@@ -3095,6 +3389,64 @@ export function MomentScreen({
               </button>
             </div>
           )
+        ) : line.kind === "confirm" || line.kind === "choose" ? (
+          <div className="ui-chip-row" role="group" aria-label="Your line">
+            {line.kind === "confirm" && (
+              <button
+                type="button"
+                className="ui-chip ui-chip--primary"
+                disabled={busy}
+                onClick={() => {
+                  void checkMyLine(line.moves);
+                }}
+              >
+                Check my line
+              </button>
+            )}
+            {line.kind === "choose" &&
+              line.reading.options.map((option) => (
+                <button
+                  key={option.lan}
+                  type="button"
+                  className="ui-chip ui-chip--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    showLineReading(continueSpokenLine(line.reading, option));
+                  }}
+                >
+                  {option.san}
+                </button>
+              ))}
+            {built.length > 0 ? (
+              <button
+                type="button"
+                className="ui-chip"
+                disabled={busy}
+                onClick={() => {
+                  showBuilt(built.slice(0, -1));
+                }}
+              >
+                ↶ Undo
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ui-chip"
+                disabled={busy}
+                onClick={startLine}
+              >
+                Say it again
+              </button>
+            )}
+            <button
+              type="button"
+              className="ui-chip"
+              disabled={busy}
+              onClick={stopLine}
+            >
+              Start again
+            </button>
+          </div>
         ) : offeredMove || confirm || choices ? (
           <div
             className="ui-chip-row"
@@ -3174,10 +3526,16 @@ export function MomentScreen({
           <AskBar
             mode={online ? "online" : "offline"}
             placeholder={
-              looking && readDanger ? "Tell Rook what you see…" : undefined
+              line.kind === "listening" || line.kind === "confirm"
+                ? "Say or type your line…"
+                : looking && readDanger
+                  ? "Tell Rook what you see…"
+                  : undefined
             }
             onAsk={(text) => {
-              void ask(text);
+              if (line.kind === "listening" || line.kind === "confirm")
+                void readLine(text);
+              else void ask(text);
             }}
             onMic={() => {
               if (listening) {
@@ -3210,8 +3568,12 @@ export function MomentScreen({
           spottedThreat
             ? "Threat spotted"
             : result?.outcome === "spotted"
-              ? "You spotted it! ✨"
-              : "Found it on a retry"
+              ? calculating
+                ? "Calculated ✨"
+                : "You spotted it! ✨"
+              : calculating
+                ? "Found the line on a retry"
+                : "Found it on a retry"
         }
       >
         {moment.ideaName && !spottedThreat && (

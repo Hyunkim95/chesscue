@@ -22,6 +22,15 @@ export interface MomentResult {
   // Distinct tries, previews and questions.
   readonly explorations: number;
   readonly attempts: readonly Attempt[];
+  // A Calculate puzzle (owner decision, 29 November 2026): the last line the
+  // player gave, as UCI moves from the position, and whether Stockfish agreed
+  // with every move in it. A line that held first time is spotted.
+  readonly calculation?: Calculation;
+}
+
+export interface Calculation {
+  readonly line: readonly string[];
+  readonly holds: boolean;
 }
 
 export type SessionState =

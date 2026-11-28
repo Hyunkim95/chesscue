@@ -33,6 +33,12 @@
   min-height: var(--ui-space-target);
 }
 
+/* After a broken line, "Try another line" is the one brass action: its own
+   row, with Hint and Show me side by side below it. */
+.moment__tools .moment__say-line {
+  flex-basis: 100%;
+}
+
 /* ◀ k / N ▶ under Rook's caption: the line moves on only when the player
    steps. */
 .moment__stepper {
