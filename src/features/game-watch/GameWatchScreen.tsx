@@ -5,6 +5,7 @@ import type {
   CompareReviewMoves,
   ReviewMoveComparison,
 } from "../../application/analyze-game/compare-review-moves";
+import { reviewRepetitionCount } from "../../domain/analysis/review-repetition";
 import { buildGameReplay } from "../../domain/analysis/replay-game";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
 import {
@@ -132,6 +133,7 @@ export function GameWatchScreen({
     readonly question?: string | undefined;
     readonly understood?: string | undefined;
     readonly comparison?: ReviewMoveComparison | undefined;
+    readonly comparisonOrigin?: ReviewQuestionState | undefined;
     readonly comparisonStep?:
       | {
           readonly side: "played" | "alternative";
@@ -170,6 +172,7 @@ export function GameWatchScreen({
   }, [playback, speed, passed, found, total]);
 
   if (!replay.ok) return <p role="alert">{replay.message}</p>;
+  const { frames } = replay;
 
   const ply =
     playback.kind === "ended"
@@ -177,8 +180,8 @@ export function GameWatchScreen({
       : playback.kind === "stopped"
         ? playback.marker.ply - 1
         : playback.ply;
-  const frame = replay.frames[ply];
-  const previousFrame = replay.frames[ply - 1];
+  const frame = frames[ply];
+  const previousFrame = frames[ply - 1];
   const canAsk = frame && playback.kind === "paused";
   const position = canAsk
     ? (discussion?.position ?? { fen: frame.fen })
@@ -279,6 +282,16 @@ export function GameWatchScreen({
         shownMoves: shownMoves.map(({ lan, san }) => ({ uci: lan, san })),
         selectedSquare: position.selected,
         referencedKnight: position.knight,
+        comparisonSteps: comparison
+          ? (["played", "alternative"] as const).flatMap((branch) =>
+              comparison[branch].frames.map(({ caption, moveUci }, index) => ({
+                branch,
+                step: index + 1,
+                san: comparison[branch].moves[index]?.san ?? moveUci,
+                caption,
+              })),
+            )
+          : undefined,
         previousTurn:
           discussion?.question && position.answer
             ? { text: discussion.question, answer: position.answer }
@@ -287,6 +300,48 @@ export function GameWatchScreen({
       signal,
     ).catch(() => undefined);
     if (!isCurrent()) return;
+    if (action?.action === "show-comparison-step") {
+      if (!showComparison(action.branch, action.step - 1, text)) {
+        cancelQuestion();
+        setDiscussion({
+          ...discussion,
+          position: {
+            ...position,
+            answer: comparison
+              ? "Choose either checked line below and step through it with me."
+              : REVIEW_QUESTION_FALLBACK,
+          },
+          question: text,
+          understood: undefined,
+        });
+      }
+      return;
+    }
+
+    if (action?.action === "inspect-repetition") {
+      const count = reviewRepetitionCount(
+        frames,
+        ply,
+        position.fen,
+        position.previewMoves ?? [],
+      );
+      cancelQuestion();
+      setDiscussion({
+        ...discussion,
+        position: {
+          ...position,
+          answer:
+            count === undefined
+              ? "I couldn't check the move history for this position."
+              : `This position has occurred ${String(count)} ${count === 1 ? "time" : "times"} in this line.${
+                  count >= 3 ? " That reaches threefold repetition." : ""
+                }`,
+        },
+        question: text,
+        understood: count === undefined ? undefined : "Gemini Flash understood",
+      });
+      return;
+    }
 
     const compares =
       action?.action === "compare-move" ||
@@ -301,7 +356,7 @@ export function GameWatchScreen({
         : action?.action === "compare-move"
           ? action.alternativeUci
           : undefined;
-    const comparison =
+    const compared =
       !signal.aborted && compares && first
         ? await compareMoves?.(first, second, signal).catch(() => undefined)
         : undefined;
@@ -314,14 +369,15 @@ export function GameWatchScreen({
         position: {
           ...position,
           answer:
-            comparison?.summary ??
+            compared?.summary ??
             "I couldn’t verify both moves from the same position. The replay is ready to continue.",
           evidence: undefined,
           showEvidence: false,
         },
         question: text,
-        comparison,
-        understood: comparison ? "Gemini Flash understood" : undefined,
+        comparison: compared,
+        comparisonOrigin: compared ? position : undefined,
+        understood: compared ? "Gemini Flash understood" : undefined,
       });
       return;
     }
@@ -335,18 +391,34 @@ export function GameWatchScreen({
     });
   }
 
-  function showComparison(side: "played" | "alternative", ply: number) {
-    if (!position || !discussion || !comparison) return;
+  function showComparison(
+    side: "played" | "alternative",
+    ply: number,
+    question?: string,
+  ) {
+    if (!position || !discussion || !comparison) return false;
     const frame = comparison[side].frames[ply];
     const move = comparison[side].moves[ply];
-    if (!frame || !move) return;
+    if (!frame || !move) return false;
 
+    const origin = discussion.comparisonOrigin;
+    const history = origin?.previewMoves ?? [];
+    const first = comparison[side].moves[0];
+    const prefixLength =
+      origin?.fen === first?.before
+        ? history.length
+        : history.findIndex((step) => step.before === first?.before);
+    const previewMoves = [
+      ...history.slice(0, Math.max(0, prefixLength)),
+      ...comparison[side].moves.slice(0, ply),
+    ];
     cancelQuestion();
     setDiscussion({
       ...discussion,
+      ...(question ? { question, understood: "Gemini Flash understood" } : {}),
       comparisonStep: { side, ply },
       position: {
-        ...reviewVariation({ fen: move.before }, move),
+        ...reviewVariation({ fen: move.before, previewMoves }, move),
         answer: frame.caption,
         evidence: {
           squares: frame.outlines.map(({ square }) => square),
@@ -354,6 +426,7 @@ export function GameWatchScreen({
         },
       },
     });
+    return true;
   }
 
   function selectBoardSquare(target: Square) {
@@ -486,7 +559,7 @@ export function GameWatchScreen({
   const evaluation =
     evaluations.kind === "ready" ? evaluations.evaluations[ply] : undefined;
   // The side that made the move shown: the side to move before it.
-  const mover = replay.frames[ply - 1]?.fen.split(" ")[1];
+  const mover = frames[ply - 1]?.fen.split(" ")[1];
   const caption = stopped
     ? watchStop({
         marker: stopped,

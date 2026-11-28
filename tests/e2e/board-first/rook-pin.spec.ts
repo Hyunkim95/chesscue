@@ -204,7 +204,10 @@ test("a board move and a concept question stay outside the saved game", async ({
   await expect(page.getByRole("grid", { name: /after 5 moves/ })).toBeVisible();
 });
 
-async function modelReply(route: Route, action: Record<string, string>) {
+async function modelReply(
+  route: Route,
+  action: Record<string, string | number>,
+) {
   await route.fulfill({
     json: {
       candidates: [
@@ -545,4 +548,108 @@ test("Rook checks why a proposed move is weaker before the player tries it", asy
     page.getByRole("gridcell", { name: /^White queen on g6/ }),
   ).toBeVisible();
   await expect(page.getByText("Preview · not played")).toHaveCount(0);
+});
+
+test("Rook explains and shows the later payoff of a checked fork", async ({
+  page,
+}) => {
+  let followUp = "";
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("what did the fork win")) {
+      followUp = body;
+      await modelReply(route, {
+        action: "show-comparison-step",
+        branch: "alternative",
+        step: 3,
+      });
+    } else if (body.includes("Show the payoff at the last step")) {
+      await modelReply(route, {
+        action: "show-comparison-step",
+        branch: "alternative",
+        step: 99,
+      });
+    } else if (body.includes("Nc7")) {
+      await modelReply(route, {
+        action: "compare-move",
+        alternativeUci: "b5c7",
+      });
+    } else {
+      await route.abort();
+    }
+  });
+  await openReview(
+    page,
+    '[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "r3k3/7p/8/1N6/8/8/4P3/4K3 w - - 0 1"]\n[Result "1/2-1/2"]\n\n1. Na7 Rxa7 1/2-1/2',
+    1,
+    "White",
+  );
+  await ask(page, "What does Nc7+ achieve compared with the move I played?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /Nc7\+.*(?:king|rook).*Nxa8/s,
+    { timeout: 20_000 },
+  );
+  await expect(page.locator(".rook-bubble__text")).not.toContainText(
+    "points of material",
+  );
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on a7/ }),
+  ).toBeVisible();
+
+  await ask(page, "Show the payoff at the last step");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    "Choose either checked line",
+  );
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on a7/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "See Nc7+" })).toBeVisible();
+
+  await ask(page, "Show me what did the fork win?");
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on a8/ }),
+  ).toBeVisible();
+  await expect(page.locator(".rook-bubble__text")).toContainText(/Nxa8.*rook/i);
+  expect(followUp).toContain("comparisonSteps");
+  expect(followUp).toContain("Nxa8");
+  await page.getByRole("button", { name: /Reset/ }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on a7/ }),
+  ).toBeVisible();
+});
+
+test("Rook checks repetition across the saved game and a temporary move", async ({
+  page,
+}) => {
+  await page.route("**/*:generateContent*", async (route) => {
+    if (!(route.request().postData() ?? "").includes("repetition")) {
+      await route.abort();
+      return;
+    }
+    await modelReply(route, { action: "inspect-repetition" });
+  });
+  await openReview(
+    page,
+    '[White "Player One"]\n[Black "Player Two"]\n[Result "1/2-1/2"]\n\n1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2',
+    7,
+    "White",
+  );
+  await ask(page, "What if Ng8?");
+  await expect(
+    page.getByRole("gridcell", { name: /^Black knight on g8/ }),
+  ).toBeVisible();
+  await ask(page, "Is this threefold repetition?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /3 times.*threefold repetition/i,
+  );
+
+  await page.getByRole("button", { name: /Reset/ }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^Black knight on f6/ }),
+  ).toBeVisible();
+  await ask(page, "How many occurrences count toward repetition here?");
+  await expect(page.locator(".rook-bubble__text")).toContainText(/2 times/i);
+  await expect(
+    page.getByRole("grid", { name: /after 7 moves.*Black to move/ }),
+  ).toBeVisible();
 });

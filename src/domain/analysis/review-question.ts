@@ -22,6 +22,7 @@ export const sideName = (color: "w" | "b") =>
 export interface ReviewQuestionState {
   readonly fen: string;
   readonly move?: Move | undefined;
+  readonly previewMoves?: readonly Move[] | undefined;
   readonly selected?: Square | undefined;
   readonly knight?: Square | undefined;
   readonly awaitingKnight?: "pin" | "leave" | undefined;
@@ -55,6 +56,14 @@ export interface ReviewQuestionContext {
     | { readonly text: string; readonly answer: string }
     | undefined;
   readonly referencedKnight: Square | undefined;
+  readonly comparisonSteps?:
+    | readonly {
+        readonly branch: "played" | "alternative";
+        readonly step: number;
+        readonly san: string;
+        readonly caption: string;
+      }[]
+    | undefined;
 }
 
 export type ReviewBoardCheck =
@@ -82,7 +91,13 @@ export type ReviewQuestionAction =
       readonly action: "compare-position";
       readonly firstUci: string;
       readonly secondUci?: string | undefined;
-    };
+    }
+  | {
+      readonly action: "show-comparison-step";
+      readonly branch: "played" | "alternative";
+      readonly step: number;
+    }
+  | { readonly action: "inspect-repetition" };
 
 export type InterpretReviewQuestion = (
   context: ReviewQuestionContext,
@@ -286,6 +301,10 @@ export function reviewVariation(
     ...state,
     fen: move.after,
     move,
+    previewMoves: [
+      ...(state.fen === move.before ? (state.previewMoves ?? []) : []),
+      move,
+    ],
     beforePawn:
       move.piece === "p"
         ? { ...state, beforePawn: undefined }

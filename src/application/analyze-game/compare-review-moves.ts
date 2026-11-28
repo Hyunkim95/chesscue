@@ -4,6 +4,7 @@ import {
   lineStoryboard,
   type StoryFrame,
 } from "../../domain/analysis/line-storyboard";
+import { explainMissedLine } from "../../domain/analysis/explain-miss";
 import { REVIEW_MOVE_TOLERANCE_CP } from "../../domain/analysis/review-training";
 import type { AnalysisCandidate, AnalysisEngine } from "./analysis-engine";
 
@@ -136,16 +137,25 @@ export async function compareReviewMoves(
   const gap =
     alternativeScore.evaluationCpFromSideToMove -
     playedScore.evaluationCpFromSideToMove;
-  const verdict =
-    Math.abs(gap) <= REVIEW_MOVE_TOLERANCE_CP
-      ? "Stockfish scored the two moves similarly."
-      : `Stockfish preferred ${gap > 0 ? alternative.san : played.san}.`;
+  const similar = Math.abs(gap) <= REVIEW_MOVE_TOLERANCE_CP;
+  const stronger = gap > 0 ? alternative : played;
+  const verdict = similar
+    ? "Stockfish scored the two moves similarly."
+    : `Stockfish preferred ${stronger.san}.`;
+  const tactic =
+    similar || (played.terminal && alternative.terminal)
+      ? undefined
+      : explainMissedLine({
+          fen: root,
+          line: stronger.frames.map(({ moveUci }) => moveUci),
+        });
+
   return {
     played,
     alternative,
     summary:
       played.terminal && alternative.terminal
         ? ends
-        : `${verdict} ${ends}`.trim(),
+        : `${verdict} ${tactic?.focusText ?? tactic?.text ?? ends}`.trim(),
   };
 }
