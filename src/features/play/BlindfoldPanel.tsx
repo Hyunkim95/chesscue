@@ -33,6 +33,11 @@ type Said =
   | { readonly kind: "reading"; readonly text: string }
   | { readonly kind: "played"; readonly san: string; readonly by: MoveReader }
   | { readonly kind: "choose"; readonly moves: readonly Move[] }
+  | {
+      readonly kind: "confirm";
+      readonly move: Move;
+      readonly by: Exclude<MoveReader, "code">;
+    }
   | { readonly kind: "unread"; readonly text: string };
 
 // Blindfold play (owner decision, 28 November 2026): the board stays covered,
@@ -112,8 +117,10 @@ export function BlindfoldPanel({
     setSaid({ kind: "reading", text: words });
     const result = await read(words, fen, controller.signal);
     if (controller.signal.aborted) return;
-    if (result.kind === "move") await play(result.move, result.by);
-    else if (result.kind === "choose")
+    if (result.kind === "move") {
+      if (result.by === "code") await play(result.move, result.by);
+      else setSaid({ kind: "confirm", move: result.move, by: result.by });
+    } else if (result.kind === "choose")
       setSaid({ kind: "choose", moves: result.moves });
     else setSaid({ kind: "unread", text: words });
   }
@@ -123,6 +130,8 @@ export function BlindfoldPanel({
     switch (said.kind) {
       case "reading":
         return `“${said.text}”…`;
+      case "confirm":
+        return `I heard ${said.move.san}. Play it?`;
       case "choose":
         return `Which one: ${said.moves.map(({ san }) => san).join(" or ")}?`;
       case "unread":
@@ -186,7 +195,7 @@ export function BlindfoldPanel({
         <RookBubble
           tone={said.kind === "reading" ? "muted" : "default"}
           understood={
-            said.kind === "played" && !finished
+            (said.kind === "played" || said.kind === "confirm") && !finished
               ? READER_LABEL[said.by]
               : undefined
           }
@@ -194,6 +203,19 @@ export function BlindfoldPanel({
           {rookSays}
         </RookBubble>
       </RookSays>
+
+      {said.kind === "confirm" && !finished && (
+        <div className="blindfold__choices">
+          <Pill
+            disabled={!canMove || said.move.before !== fen}
+            onClick={() => {
+              void play(said.move, said.by);
+            }}
+          >
+            Play {said.move.san}
+          </Pill>
+        </div>
+      )}
 
       {said.kind === "choose" && !finished && (
         <div

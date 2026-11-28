@@ -89,3 +89,9 @@ Before integration, pausing after 3.Bb5 displayed the replay caption and offered
 | Go back to before the pawn move | Back before the pawn move.                                                                              |
 
 The browser test also drives the speech handler with simulated transcripts and checks that a late transcript cannot answer on the next replay position.
+
+### Offline Nano explanation probe
+
+Chrome 158 was offline after its on-device model was ready. Five one-sentence prompts supplied verified board facts and asked Nano to explain or abstain. Nano correctly explained the pin after `d6` and the open d-file after `Rd1`. It answered “Unknown” for an unsupported forced win, omitted the half-open distinction in another answer, and incorrectly said `Nce7` blocked the bishop’s line in the original pin position. The five responses took 3.1 to 4.7 seconds. This was a direct Chrome Prompt API probe. The extension’s existing Firebase AI Logic reading paths are verified separately.
+
+Keep Nano on language interpretation for the demo. Spot the Danger matches the learner’s words to a supplied checked fact. In Blindfold, the model selects from legal moves compatible with any stated two-square advance. A model selection is shown for confirmation before applying it. Explicit moves read by ChessCue continue to play on submission.

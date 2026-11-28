@@ -179,6 +179,18 @@ const CENTRE = new Set(["d4", "e4", "d5", "e5"]);
 const lead = (move: Move) =>
   move.san.startsWith("O-O") ? "K" : (/^[KQRBN]/.exec(move.san)?.[0] ?? "P");
 
+// An explicit distance still constrains the candidates if a reader needs
+// help identifying the piece named in the rest of the request.
+export function matchesMoveDistance(text: string, move: Move): boolean {
+  const distance =
+    /\btwo (?:squares|steps|spaces)(?: (up|down|forward|ahead))?\b/i.exec(text);
+  return (
+    !distance ||
+    (Math.abs(Number(move.to[1]) - Number(move.from[1])) === 2 &&
+      (!distance[1] || move.from.startsWith(move.to.charAt(0))))
+  );
+}
+
 // The legal moves a player means by their words, for "what if" and "why
 // not" in any wording: notation in any case ("qh5", "Nf6"), a piece and a
 // square ("knight f6", "queen to h5"), a pawn by its file ("push the h pawn",
@@ -235,7 +247,6 @@ export function movesInWords(text: string, fen: string): Move[] {
   const piece = mover ?? firstPiece(named);
   const capture = CAPTURE_WORDS.test(lower);
   const check = /\bcheck/.test(lower);
-  const twoSquares = /\btwo (?:squares|steps|spaces)\b/.test(lower);
   const toFile = /\b([a-h])[- ]file\b/.exec(lower)?.[1];
   const centre = /\b(?:middle|centre|center)\b/.test(lower);
   const target = attackMatch?.[1] ? PIECE_LETTER[attackMatch[1]] : undefined;
@@ -305,8 +316,7 @@ export function movesInWords(text: string, fen: string): Move[] {
     if (capture && !move.captured) return false;
     if (check && !/[+#]/.test(move.san)) return false;
     if (filePawn?.[1] && !move.from.startsWith(filePawn[1])) return false;
-    if (twoSquares && Math.abs(Number(move.to[1]) - Number(move.from[1])) !== 2)
-      return false;
+    if (!matchesMoveDistance(lower, move)) return false;
     if (froms.length > 0 && !froms.includes(move.from)) return false;
     if (tos.length > 0 && !tos.includes(move.to)) return false;
     if (toFile && !move.to.startsWith(toFile)) return false;
