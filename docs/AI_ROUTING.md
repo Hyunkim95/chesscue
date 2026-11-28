@@ -62,3 +62,22 @@ For example, after Qa4 or Qd2, Chess.js can show that both moves save the white 
 - Firebase Web’s Nano path accepts text and supported inline images and returns text. It does not provide audio input, speech synthesis, or model tool calls on that path. The Rook demo uses browser speech recognition and narration. Sending a transcript to Nano, switching speech recognition online, and sending a transcript to Gemini Cloud are separate routing decisions. [Firebase Web route limits](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started#features_not_yet_supported_for_on-device_inference)
 
 Compare Nano with the same checked evidence and deterministic coaching as a baseline. Record factual correctness, complete explanations within the existing time limit, and unaided performance on new positions. For a Cloud route, use the same measures and verify what the extra context or tools improved. For route verification, use a real Chrome profile and confirm the inference source. A stubbed model checks UI behavior.
+
+## Position questions in Review
+
+Pause a board-first game replay to ask Rook about the position shown. Typed questions and browser speech transcripts share the same local handler. The first turn supports pin questions about a named or selected knight. When several knights fit, Rook asks the player to identify the square. Chess.js checks the alignment and legal moves. The answer controls its own board marks, and a pawn or proof move opens a temporary variation. Reset returns to the replay position and its original ply. Resume or leave the replay to discard the variation and any pending speech.
+
+The Ruy Lopez fixture uses the initial position through 3.Bb5. Both black knights can go to e7, so the verified SAN for the c6 knight is `Nce7`. After `d6`, White can castle kingside to demonstrate the pin on Black's turn. Black then has no legal move from c6. No model or engine search is needed for these facts.
+
+### Ruy Lopez replay check
+
+Before integration, pausing after 3.Bb5 displayed the replay caption and offered no Ask Rook input. After integration, the offline extension gave these answers at 320 and 420 px.
+
+| Player                          | Rook                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Is the c6 knight pinned?        | The bishop on b5 attacks Black’s knight on c6, but the pawn on d7 blocks the line to e8. Nce7 is legal. |
+| What if that pawn moves to d6?  | After d6, d7 is empty and the knight on c6 shields the king on e8.                                      |
+| Can the knight jump away now?   | It was White to move. After O-O, Black has no legal move from c6.                                       |
+| Go back to before the pawn move | Back before the pawn move.                                                                              |
+
+The browser test also drives the speech handler with simulated transcripts and checks that a late transcript cannot answer on the next replay position.

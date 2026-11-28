@@ -175,3 +175,35 @@ export function staticExchange(board: Chess, square: Square, side: Color) {
   }
   return gains[0] ?? 0;
 }
+
+// Trace a slider that already attacks the piece toward its own king. The
+// intervening squares distinguish an actual pin from a blocked alignment.
+export function kingAlignment(board: Chess, target: Square) {
+  const piece = board.get(target);
+  if (!piece || piece.type === "k") return undefined;
+  const attackers = board.attackers(target, opponent(piece.color));
+  for (const source of attackers) {
+    const slider = board.get(source);
+    if (!slider) continue;
+    for (const ray of linesFor(slider.type)) {
+      const [first] = lineHits(board, source, ray);
+      if (first !== target) continue;
+      const blockers: Square[] = [];
+      const [df, dr] = ray;
+      for (
+        let file = fileOf(target) + df, rank = rankOf(target) + dr;
+        ;
+        file += df, rank += dr
+      ) {
+        const square = squareAt(file, rank);
+        if (!square) break;
+        const next = board.get(square);
+        if (!next) continue;
+        if (next.type === "k" && next.color === piece.color)
+          return { source, target, king: square, blockers };
+        blockers.push(square);
+      }
+    }
+  }
+  return undefined;
+}

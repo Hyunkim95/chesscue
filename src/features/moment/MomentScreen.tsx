@@ -104,10 +104,11 @@ import type {
 } from "../../domain/session/types";
 import type { Result } from "../../shared/result/result";
 import type { HintPick } from "../../application/route-question/pick-hint";
+import { voiceNotation } from "../../domain/game/voice-notation";
 import { AskBar } from "../../shared/rook/AskBar";
 import { useRookNarration } from "../../shared/rook/use-rook-narration";
 import { echoOf } from "../../shared/rook/echo";
-import { voiceMoves, voiceNotation } from "./voice-move";
+import { voiceMoves } from "./voice-move";
 import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";

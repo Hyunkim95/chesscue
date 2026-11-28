@@ -1,8 +1,14 @@
-import { SQUARES } from "chess.js";
+import { Chess, SQUARES, type Square } from "chess.js";
 import { useEffect, useMemo, useState } from "react";
 
 import { buildGameReplay } from "../../domain/analysis/replay-game";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
+import {
+  answerReviewQuestion,
+  reviewVariation,
+  sideName,
+  type ReviewQuestionState,
+} from "../../domain/analysis/review-question";
 import { barReading } from "../../domain/game/eval-bar";
 import type { GameRecord } from "../../domain/game/types";
 import {
@@ -11,6 +17,9 @@ import {
   type WatchMarker,
 } from "../../domain/session/game-watch";
 import { LoadingText } from "../../shared/loading/LoadingState";
+import { AskBar } from "../../shared/rook/AskBar";
+import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
+import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
 import { Button, Pill, StatRow, StatTile } from "../../shared/ui/primitives";
@@ -105,6 +114,8 @@ export function GameWatchScreen({
   const stopAfter = (ply: number, seen: ReadonlySet<number>) =>
     found.find((marker) => marker.ply - 1 === ply && !seen.has(marker.ply));
 
+  const [discussion, setDiscussion] = useState<ReviewQuestionState>();
+
   useEffect(() => {
     if (playback.kind !== "playing") return;
     const timer = window.setTimeout(() => {
@@ -134,6 +145,17 @@ export function GameWatchScreen({
         ? playback.marker.ply - 1
         : playback.ply;
   const frame = replay.frames[ply];
+  const canAsk = frame && playback.kind === "paused";
+  const position = canAsk ? (discussion ?? { fen: frame.fen }) : undefined;
+  const chess = position ? new Chess(position.fen) : undefined;
+  const legal =
+    chess && position?.selected
+      ? chess.moves({ square: position.selected, verbose: true })
+      : [];
+  const marks = position?.showEvidence ? position.evidence : undefined;
+  const variation = position?.move;
+  const showWhy = position?.evidence !== undefined && !position.showEvidence;
+  const canReset = variation !== undefined || marks !== undefined;
   const wins = found.filter(({ kind }) => kind === "win");
   const misses = found.filter(({ kind }) => kind === "miss");
   const counts =
@@ -143,14 +165,49 @@ export function GameWatchScreen({
         ? "Finding your moments…"
         : "Moments unavailable";
 
+  function selectBoardSquare(target: Square) {
+    if (!position || !chess || !frame) return;
+    if (position.awaitingKnight && chess.get(target)?.type === "n") {
+      setDiscussion(
+        answerReviewQuestion(
+          { ...position, selected: target },
+          frame.fen,
+          target,
+        ),
+      );
+      return;
+    }
+    const moves = legal.filter(({ to }) => to === target);
+    const [move] = moves;
+    if (move && moves.length === 1) {
+      setDiscussion(reviewVariation(position, move));
+    } else if (moves.length > 1) {
+      setDiscussion({
+        ...position,
+        answer: "Name which piece to promote to, for example e8=Q.",
+      });
+    } else {
+      setDiscussion({
+        ...position,
+        selected:
+          chess.get(target) && position.selected !== target
+            ? target
+            : undefined,
+      });
+    }
+  }
+
   function stopAt(marker: WatchMarker) {
+    setDiscussion(undefined);
     setPlayback({ kind: "stopped", marker });
   }
   function keepWatching(marker: WatchMarker) {
+    setDiscussion(undefined);
     setPassed((seen) => new Set([...seen, marker.ply]));
     setPlayback({ kind: "playing", ply: marker.ply - 1 });
   }
   function restart() {
+    setDiscussion(undefined);
     setPassed(new Set());
     const marker = stopAfter(0, new Set());
     setPlayback(
@@ -265,24 +322,32 @@ export function GameWatchScreen({
           </small>
         </h1>
         <ChessBoard
-          fen={frame?.fen}
-          label={`${title}, after ${String(ply)} moves`}
+          fen={position?.fen ?? frame?.fen}
+          label={`${title}, after ${String(ply)} moves${chess ? `${variation ? ", preview" : ""}. ${sideName(chess.turn())} to move` : ""}`}
           orientation={game.playerColor ?? "white"}
-          lastMoveUci={frame?.lastMoveUci}
+          lastMoveUci={variation?.lan ?? frame?.lastMoveUci}
+          selectedSquare={position?.selected ?? null}
+          legalTargets={legal.map(({ to }) => to)}
+          onSquareSelect={canAsk ? selectBoardSquare : null}
+          outlines={(marks?.squares ?? []).map((square) => ({
+            square,
+            tone: "coral",
+          }))}
           animateMove
           extraArrows={
-            stopped?.kind === "miss"
+            marks?.arrows ??
+            (stopped?.kind === "miss" && !variation
               ? playedArrow(
                   game.moves.find((move) => move.ply === stopped.ply)?.uci ??
                     "",
                 )
-              : []
+              : [])
           }
           previewTag={
             stopped?.kind === "miss" ? `You played ${stopped.san}` : undefined
           }
           balance={
-            evaluation === undefined
+            variation || evaluation === undefined
               ? "reserved"
               : barReading({ kind: "estimate", whiteCentipawns: evaluation })
           }
@@ -294,14 +359,46 @@ export function GameWatchScreen({
           <span>
             {ply === 0 ? "Start" : `Move ${String(Math.ceil(ply / 2))}`}
           </span>
-          <span>{counts}</span>
+          <span>{variation ? "Preview · not played" : counts}</span>
         </div>
         <RookSays>
           <RookCharacter
             mood={stopped ? (stopped.kind === "win" ? "warm" : "hmm") : "idle"}
           />
-          <RookBubble>{caption}</RookBubble>
+          <RookBubble>{position?.answer ?? caption}</RookBubble>
         </RookSays>
+        {position && frame && (
+          <>
+            {(showWhy || canReset) && (
+              <div className="game-watch__choices">
+                {showWhy && (
+                  <Pill
+                    onClick={() => {
+                      setDiscussion({ ...position, showEvidence: true });
+                    }}
+                  >
+                    Show why
+                  </Pill>
+                )}
+                {canReset && (
+                  <Pill
+                    onClick={() => {
+                      setDiscussion(undefined);
+                    }}
+                  >
+                    ↺ Reset
+                  </Pill>
+                )}
+              </div>
+            )}
+            <ReplayAsk
+              key={`${String(ply)}:${position.fen}`}
+              onQuestion={(text) => {
+                setDiscussion(answerReviewQuestion(position, frame.fen, text));
+              }}
+            />
+          </>
+        )}
         {stopped ? (
           <div
             className="game-watch__choices"
@@ -335,6 +432,7 @@ export function GameWatchScreen({
             <Pill
               aria-label={playback.kind === "playing" ? "Pause" : "Play"}
               onClick={() => {
+                setDiscussion(undefined);
                 setPlayback(
                   playback.kind === "playing"
                     ? { kind: "paused", ply }
@@ -363,7 +461,7 @@ export function GameWatchScreen({
             </Pill>
           </div>
         )}
-        {playback.kind === "paused" && frame && onAnalyze && (
+        {playback.kind === "paused" && frame && onAnalyze && !variation && (
           <Button
             variant="ghost"
             onClick={() => {
@@ -375,6 +473,33 @@ export function GameWatchScreen({
         )}
       </div>
     </div>
+  );
+}
+
+function ReplayAsk({
+  onQuestion,
+}: {
+  readonly onQuestion: (text: string) => void;
+}) {
+  const voice = useRookSpeech(onQuestion);
+  const listening = voice.state.status === "listening";
+  return (
+    <>
+      <AskBar
+        mode="offline"
+        placeholder="Ask about this position…"
+        onAsk={(text) => {
+          voice.cancel();
+          onQuestion(text);
+        }}
+        onMic={() => {
+          if (listening) voice.stop();
+          else void voice.start();
+        }}
+        listening={listening}
+      />
+      <RookSpeechStatus voice={voice} />
+    </>
   );
 }
 
