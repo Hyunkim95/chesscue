@@ -7,6 +7,7 @@ import { confidentUnit } from "./unit-classifier";
 import { MINIMUM_BOARD_UNIT_PROBABILITY } from "./board-unit-model";
 import type { PracticeExercise } from "../transfer/types";
 import type { ObservedMove, VerifiedGameDrill } from "./game-drill";
+import { readingMemo } from "../shared/reading-memo";
 
 const unitForTheme: Record<LearningTheme, string> = {
   "hanging-piece": "count-captures",
@@ -21,8 +22,8 @@ const unitForTheme: Record<LearningTheme, string> = {
 
 // Asked for every moment on each refresh of Today, Sky and Profile; the
 // answer depends only on the drill, which never changes once analysed.
-const UNIT_CACHE_SIZE = 4_096;
-const unitCache = new Map<string, string>();
+// Primed by the snapshot worker.
+export const unitMemo = readingMemo<string>(8_192);
 
 export function unitForDrill(drill: VerifiedGameDrill): string {
   const key = JSON.stringify([
@@ -34,12 +35,7 @@ export function unitForDrill(drill: VerifiedGameDrill): string {
     drill.predictedUnit?.unitId,
     drill.predictedUnit?.probability,
   ]);
-  const cached = unitCache.get(key);
-  if (cached !== undefined) return cached;
-  const unit = readUnitForDrill(drill);
-  if (unitCache.size >= UNIT_CACHE_SIZE) unitCache.clear();
-  unitCache.set(key, unit);
-  return unit;
+  return unitMemo.read(key, () => readUnitForDrill(drill));
 }
 
 function readUnitForDrill(drill: VerifiedGameDrill): string {
