@@ -1,6 +1,10 @@
 import { Chess, SQUARES, type Square } from "chess.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import type {
+  CompareReviewMoves,
+  ReviewMoveComparison,
+} from "../../application/analyze-game/compare-review-moves";
 import { buildGameReplay } from "../../domain/analysis/replay-game";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
 import {
@@ -8,9 +12,11 @@ import {
   checkReviewQuestion,
   REVIEW_QUESTION_FALLBACK,
   type InterpretReviewQuestion,
+  reviewMove,
   reviewVariation,
   sideName,
   type ReviewQuestionState,
+  type ReviewQuestionContext,
 } from "../../domain/analysis/review-question";
 import { barReading } from "../../domain/game/eval-bar";
 import type { GameRecord } from "../../domain/game/types";
@@ -79,6 +85,7 @@ export function GameWatchScreen({
   resume,
   onTry,
   interpretQuestion,
+  compareMoves,
   onAnalyze,
 }: {
   readonly game: GameRecord;
@@ -90,6 +97,7 @@ export function GameWatchScreen({
   readonly evaluations: WatchEvaluations;
   readonly resume?: WatchResume | undefined;
   readonly interpretQuestion?: InterpretReviewQuestion | undefined;
+  readonly compareMoves?: CompareReviewMoves | undefined;
   readonly onTry: (ply: number) => void;
   // Opens the next-move tool on the position shown.
   readonly onAnalyze?: (fen: string, ply: number) => void;
@@ -123,6 +131,13 @@ export function GameWatchScreen({
     readonly position: ReviewQuestionState;
     readonly question?: string | undefined;
     readonly understood?: string | undefined;
+    readonly comparison?: ReviewMoveComparison | undefined;
+    readonly comparisonStep?:
+      | {
+          readonly side: "played" | "alternative";
+          readonly ply: number;
+        }
+      | undefined;
   }>();
   const request = useRef<AbortController | undefined>(undefined);
   const [readingQuestion, setReadingQuestion] = useState(false);
@@ -176,7 +191,10 @@ export function GameWatchScreen({
   const marks = position?.showEvidence ? position.evidence : undefined;
   const variation = position?.move;
   const showWhy = position?.evidence !== undefined && !position.showEvidence;
-  const canReset = variation !== undefined || marks !== undefined;
+  const comparison = discussion?.comparison;
+  const comparisonStep = discussion?.comparisonStep;
+  const canReset =
+    variation !== undefined || marks !== undefined || comparison !== undefined;
   const wins = found.filter(({ kind }) => kind === "win");
   const misses = found.filter(({ kind }) => kind === "miss");
   const counts =
@@ -204,8 +222,11 @@ export function GameWatchScreen({
     );
   }
 
-  async function askQuestion(input: string) {
-    if (!frame || !position) return;
+  async function askQuestion(
+    input: string,
+    source: ReviewQuestionContext["source"],
+  ) {
+    if (!frame || !position || !chess) return;
     cancelQuestion();
     const text = input.slice(0, 500);
     const local = answerReviewQuestion(position, frame.fen, text);
@@ -225,14 +246,35 @@ export function GameWatchScreen({
     }
 
     const pending = new AbortController();
+    const signal = AbortSignal.any([
+      pending.signal,
+      AbortSignal.timeout(20_000),
+    ]);
     request.current = pending;
+    const isCurrent = () =>
+      !pending.signal.aborted && request.current === pending;
     setReadingQuestion(true);
+    const recordedMove =
+      frame.lastMoveUci && previousFrame
+        ? { fenBefore: previousFrame.fen, uci: frame.lastMoveUci }
+        : undefined;
+    const move = reviewMove(position, recordedMove);
+    const comparisonMoves =
+      move && compareMoves
+        ? new Chess(move.before)
+            .moves({ verbose: true })
+            .map(({ lan, san }) => ({ uci: lan, san }))
+        : undefined;
     const action = await interpretQuestion(
       {
         text,
+        source,
         fen: position.fen,
+        sideToMove: sideName(chess.turn()),
+        branch: position.move ? "preview" : "replay",
         replayPly: ply,
-        lastMoveSan: position.move?.san ?? frame.lastMoveSan ?? undefined,
+        lastMoveSan: move?.san,
+        comparisonMoves,
         selectedSquare: position.selected,
         referencedKnight: position.knight,
         previousTurn:
@@ -240,21 +282,64 @@ export function GameWatchScreen({
             ? { text: discussion.question, answer: position.answer }
             : undefined,
       },
-      pending.signal,
+      signal,
     ).catch(() => undefined);
-    if (pending.signal.aborted || request.current !== pending) return;
+    if (!isCurrent()) return;
+
+    const comparison =
+      !signal.aborted && action?.action === "compare-move" && move
+        ? await compareMoves?.(move, action.alternativeUci, signal).catch(
+            () => undefined,
+          )
+        : undefined;
+    if (!isCurrent()) return;
     request.current = undefined;
     setReadingQuestion(false);
-    const recordedMove =
-      frame.lastMoveUci && previousFrame
-        ? { fenBefore: previousFrame.fen, uci: frame.lastMoveUci }
-        : undefined;
+
+    if (action?.action === "compare-move") {
+      setDiscussion({
+        position: {
+          ...position,
+          answer:
+            comparison?.summary ??
+            "I couldn’t verify both moves from the same position. The replay is ready to continue.",
+          evidence: undefined,
+          showEvidence: false,
+        },
+        question: text,
+        comparison,
+        understood: comparison ? "Gemini Flash understood" : undefined,
+      });
+      return;
+    }
+
     const checked =
       action && checkReviewQuestion(position, action, recordedMove);
     setDiscussion({
       position: checked ?? fallback,
       question: text,
       understood: checked ? "Gemini Flash understood" : undefined,
+    });
+  }
+
+  function showComparison(side: "played" | "alternative", ply: number) {
+    if (!position || !discussion || !comparison) return;
+    const frame = comparison[side].frames[ply];
+    const move = comparison[side].moves[ply];
+    if (!frame || !move) return;
+
+    cancelQuestion();
+    setDiscussion({
+      ...discussion,
+      comparisonStep: { side, ply },
+      position: {
+        ...reviewVariation({ fen: move.before }, move),
+        answer: frame.caption,
+        evidence: {
+          squares: frame.outlines.map(({ square }) => square),
+          arrows: frame.arrows,
+        },
+      },
     });
   }
 
@@ -490,10 +575,46 @@ export function GameWatchScreen({
                 )}
               </div>
             )}
+            {comparison && (
+              <div
+                className="game-watch__choices"
+                role="group"
+                aria-label="Compare moves"
+              >
+                <Pill
+                  onClick={() => {
+                    showComparison("played", 0);
+                  }}
+                >
+                  See {comparison.played.san}
+                </Pill>
+                <Pill
+                  onClick={() => {
+                    showComparison("alternative", 0);
+                  }}
+                >
+                  See {comparison.alternative.san}
+                </Pill>
+                {comparisonStep &&
+                  comparisonStep.ply + 1 <
+                    comparison[comparisonStep.side].frames.length && (
+                    <Pill
+                      onClick={() => {
+                        showComparison(
+                          comparisonStep.side,
+                          comparisonStep.ply + 1,
+                        );
+                      }}
+                    >
+                      Next comparison move
+                    </Pill>
+                  )}
+              </div>
+            )}
             <ReplayAsk
               key={`${String(ply)}:${position.fen}`}
-              onQuestion={(text) => {
-                void askQuestion(text);
+              onQuestion={(text, source) => {
+                void askQuestion(text, source);
               }}
             />
           </>
@@ -578,9 +699,14 @@ export function GameWatchScreen({
 function ReplayAsk({
   onQuestion,
 }: {
-  readonly onQuestion: (text: string) => void;
+  readonly onQuestion: (
+    text: string,
+    source: ReviewQuestionContext["source"],
+  ) => void;
 }) {
-  const voice = useRookSpeech(onQuestion);
+  const voice = useRookSpeech((text) => {
+    onQuestion(text, "spoken");
+  });
   const listening = voice.state.status === "listening";
   return (
     <>
@@ -589,7 +715,7 @@ function ReplayAsk({
         placeholder="Ask about this position…"
         onAsk={(text) => {
           voice.cancel();
-          onQuestion(text);
+          onQuestion(text, "typed");
         }}
         onMic={() => {
           if (listening) voice.stop();

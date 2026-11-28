@@ -361,3 +361,114 @@ test("Done saves the threat spot and Today advances offline", async ({
   await expect(page.locator(".today")).toBeVisible();
   await expect(page.getByText(/Your game vs Ahmed/)).toHaveCount(0);
 });
+
+test("offline exercise controls teach without crediting a typed answer", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      LanguageModel: {
+        availability: () => Promise.resolve("available"),
+        create: () =>
+          Promise.resolve({
+            prompt: () =>
+              Promise.resolve(JSON.stringify({ fact: "wins-material:e6" })),
+            destroy: () => undefined,
+          }),
+      },
+    });
+  });
+  await seed(page);
+  await context.setOffline(true);
+  await page.goto(`/?ui=board-first#moment/${ID}%3A2`);
+  await page.reload();
+  const input = page.getByRole("textbox", { name: "Ask Rook" });
+
+  async function say(words: string) {
+    await input.fill(words);
+    await input.press("Enter");
+  }
+
+  await page.getByRole("button", { name: "Hint", exact: true }).click();
+  await expect(bubble(page)).toContainText("Look at White's knight on d4.");
+  await expect(
+    page.getByRole("heading", { name: /Is something of yours in trouble/ }),
+  ).toBeVisible();
+  await expect(page.locator("[data-move-cue-arrow='d4:e6']")).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: "Show the danger", exact: true })
+    .click();
+  await expect(bubble(page)).toContainText("White threatens Nxe6");
+  await expect(page.locator("[data-move-cue-arrow='d4:e6']")).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { name: /Is something of yours in trouble/ }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Your tries")).toHaveCount(0);
+
+  await say("That knight can win my queen.");
+  await expect(
+    page.getByRole("heading", { name: /Spotted it\./ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Find a safe move" }),
+  ).toBeEnabled();
+});
+
+test("online exercise coaching handles a request the local reader could not resolve", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      LanguageModel: {
+        availability: () => Promise.resolve("available"),
+        create: () =>
+          Promise.resolve({
+            prompt: () => Promise.resolve(JSON.stringify({ fact: "none" })),
+            destroy: () => undefined,
+          }),
+      },
+    });
+  });
+  let request = "";
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (
+      !body.includes("Why is that piece in trouble") ||
+      !body.includes("wins-material:e6")
+    ) {
+      await route.abort();
+      return;
+    }
+    request = body;
+    await route.fulfill({
+      json: {
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [
+                { text: JSON.stringify({ fact: "request-explanation" }) },
+              ],
+            },
+            finishReason: "STOP",
+          },
+        ],
+      },
+    });
+  });
+  await seed(page);
+  await page.goto(`/?ui=board-first#moment/${ID}%3A2`);
+  const input = page.getByRole("textbox", { name: "Ask Rook" });
+  await input.fill("Why is that piece in trouble?");
+  await input.press("Enter");
+  await expect(bubble(page)).toContainText("White threatens Nxe6");
+  await expect(page.locator(".rook-bubble__understood")).toHaveText(
+    "Gemini Flash understood",
+  );
+  expect(request).toContain("usedHelp");
+  await expect(
+    page.getByRole("heading", { name: /Is something of yours in trouble/ }),
+  ).toBeVisible();
+});

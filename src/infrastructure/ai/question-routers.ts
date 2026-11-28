@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  DANGER_COACH_REQUESTS,
   NO_DANGER,
   questionIntents,
   type DangerContext,
@@ -30,6 +31,20 @@ const SYSTEM = [
 
 // Spot the danger: the model picks the checked fact the learner's words
 // describe, from a closed list, so a partial answer can get a nudge.
+const EXERCISE_COACH_SYSTEM = [
+  "You interpret a learner's turn in a Spot the Danger exercise.",
+  "They can propose an answer, ask for a hint, or ask to be shown the threat.",
+  "For 'Give me a clue' or similar requests for a nudge, return request-hint.",
+  "For 'Just tell me what is threatened' or 'Show the answer and why', return request-explanation. A direct request to explain the danger is an explanation request.",
+  "When they propose a specific danger, treat it as an answer even when they phrase it as a question.",
+  "You get their words and a list of checked facts about the position, each with an id.",
+  "When the player offers a guess, return the id of the matching fact, or none if their guess matches no fact.",
+  "Naming a piece, its square or what attacks it is enough to match that piece's fact.",
+  "Never choose a fact the learner did not describe.",
+].join(" ");
+
+// Nano only matches an answer against checked facts. Explicit teaching
+// requests take a separate route so they don't dilute this language task.
 const DANGER_SYSTEM = [
   "A chess learner says what they think is in danger on their own side of the board.",
   "You get their words and a list of checked facts about the position, each with an id.",
@@ -145,8 +160,9 @@ function parse(text: string): QuestionIntent | undefined {
 export function parseDangerReading(
   text: string,
   ids: readonly string[],
+  coaching = false,
 ): string | undefined {
-  const allowed: [string, ...string[]] = [NO_DANGER, ...ids];
+  const allowed = dangerReadingIds(ids, coaching);
   try {
     const checked = z
       .object({ fact: z.enum(allowed) })
@@ -184,10 +200,20 @@ function hintConstraint(ids: readonly string[]) {
   } as const;
 }
 
-function dangerConstraint(ids: readonly string[]) {
+function dangerReadingIds(ids: readonly string[], coaching: boolean) {
+  return [
+    NO_DANGER,
+    ...ids,
+    ...(coaching ? DANGER_COACH_REQUESTS : []),
+  ] as const;
+}
+
+function dangerConstraint(ids: readonly string[], coaching: boolean) {
   return {
     type: "object",
-    properties: { fact: { type: "string", enum: [NO_DANGER, ...ids] } },
+    properties: {
+      fact: { type: "string", enum: dangerReadingIds(ids, coaching) },
+    },
     required: ["fact"],
     additionalProperties: false,
   } as const;
@@ -232,7 +258,10 @@ const hybridGenerate = () => generate(FLASH_ROUTER_MODEL, "prefer-on-device");
 // The stronger cloud model, asked when the first reading had no answer.
 const flashGenerate = () => generate(FLASH_ROUTER_MODEL, "only-in-cloud");
 
-function router(generate: Generate | undefined): QuestionRouter | undefined {
+function router(
+  generate: Generate | undefined,
+  reviewExercise = false,
+): QuestionRouter | undefined {
   if (!generate) return undefined;
   // Which model read the last request, for "… understood" labels.
   let lastSource: Answer["source"] = "on-device";
@@ -266,15 +295,21 @@ function router(generate: Generate | undefined): QuestionRouter | undefined {
     },
     // The fact ids change with the position, so each reading gets a model
     // constrained to that position's ids.
-    async readDanger({ text, facts }: DangerContext, signal) {
+    async readDanger({ text, facts, coaching }: DangerContext, signal) {
       const ids = facts.map(({ id }) => id);
       const answer = await ask(
-        DANGER_SYSTEM,
-        dangerConstraint(ids),
-        JSON.stringify({ message: text, facts }),
+        reviewExercise ? EXERCISE_COACH_SYSTEM : DANGER_SYSTEM,
+        dangerConstraint(ids, reviewExercise),
+        JSON.stringify({
+          message: text,
+          facts,
+          ...(reviewExercise && { coaching }),
+        }),
         signal,
       );
-      return answer === undefined ? undefined : parseDangerReading(answer, ids);
+      return answer === undefined
+        ? undefined
+        : parseDangerReading(answer, ids, reviewExercise);
     },
     async pickHint({ text, options }: HintContext, signal) {
       const ids = options.map(({ id }) => id);
@@ -323,6 +358,6 @@ function router(generate: Generate | undefined): QuestionRouter | undefined {
 }
 
 // The stronger cloud model through Firebase AI Logic.
-export const createFlashQuestionRouter = () => router(flashGenerate());
+export const createFlashQuestionRouter = () => router(flashGenerate(), true);
 // Firebase AI Logic hybrid: Nano where Chrome has it, the cloud elsewhere.
 export const createNanoQuestionRouter = () => router(hybridGenerate());

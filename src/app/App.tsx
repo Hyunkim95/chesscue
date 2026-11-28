@@ -2092,6 +2092,21 @@ function PlayerApp({
                 await import("../infrastructure/ai/review-question-gemini");
               return interpretReviewQuestion(context, signal);
             }}
+            compareMoves={async (move, alternativeUci, signal) => {
+              const { compareReviewMoves } =
+                await import("../application/analyze-game/compare-review-moves");
+              const engine = new StockfishAnalysisEngine();
+              try {
+                return await compareReviewMoves(
+                  engine,
+                  move,
+                  alternativeUci,
+                  signal,
+                );
+              } finally {
+                engine.dispose();
+              }
+            }}
             onTry={(ply) => {
               watchResume.set(reviewRoute, { kind: "marker", ply });
               setView("review", `${reviewRoute}/moment/${String(ply)}`);

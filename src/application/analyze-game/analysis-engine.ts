@@ -25,6 +25,7 @@ export interface AnalyzePositionRequest {
   // timeBudgetMs still caps the search.
   readonly depth?: number;
   readonly multiPv: number;
+  readonly searchMoves?: readonly string[];
   readonly signal: AbortSignal;
   // Called each time every line reported so far has reached the same depth,
   // so a screen can show the search deepening. The result still resolves.

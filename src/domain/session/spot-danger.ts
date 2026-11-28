@@ -307,6 +307,16 @@ function spottedCaption(fen: string, fact: DangerFact): string {
   return `Yes. ${side} threatens ${move.san}, winning your ${PIECE_NAME[fact.piece]}${tail}.`;
 }
 
+export function explainSpotDanger(moment: DangerMoment, fen: string) {
+  const fact = moment.facts.find(isDanger);
+  return (
+    fact && {
+      factId: fact.id,
+      text: spottedCaption(fen, fact).replace(/^Yes\. /, ""),
+    }
+  );
+}
+
 // What a fact says in "Gemini Nano understood · …".
 export function dangerLabel(fact: DangerFact | undefined): string {
   if (!fact) return "no danger named";

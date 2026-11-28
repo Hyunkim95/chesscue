@@ -36,9 +36,15 @@ export interface ReviewQuestionState {
 
 export interface ReviewQuestionContext {
   readonly text: string;
+  readonly source: "typed" | "spoken";
   readonly fen: string;
+  readonly sideToMove: "White" | "Black";
+  readonly branch: "replay" | "preview";
   readonly replayPly: number;
   readonly lastMoveSan: string | undefined;
+  readonly comparisonMoves?:
+    | readonly { readonly uci: string; readonly san: string }[]
+    | undefined;
   readonly selectedSquare: Square | undefined;
   readonly previousTurn:
     | { readonly text: string; readonly answer: string }
@@ -46,7 +52,7 @@ export interface ReviewQuestionContext {
   readonly referencedKnight: Square | undefined;
 }
 
-export type ReviewQuestionAction =
+export type ReviewBoardCheck =
   | {
       readonly action: "inspect-pin";
       readonly knight: Square;
@@ -54,6 +60,13 @@ export type ReviewQuestionAction =
     }
   | { readonly action: "clarify-knight" }
   | { readonly action: "explain-move" };
+
+export type ReviewQuestionAction =
+  | ReviewBoardCheck
+  | {
+      readonly action: "compare-move";
+      readonly alternativeUci?: string | undefined;
+    };
 
 export type InterpretReviewQuestion = (
   context: ReviewQuestionContext,
@@ -73,14 +86,14 @@ function answer(state: ReviewQuestionState, copy: string): ReviewQuestionState {
   };
 }
 
-interface RecordedReviewMove {
+export interface RecordedReviewMove {
   readonly fenBefore: string;
   readonly uci: string;
 }
 
 export function checkReviewQuestion(
   state: ReviewQuestionState,
-  request: ReviewQuestionAction,
+  request: ReviewBoardCheck,
   recordedMove?: RecordedReviewMove,
 ): ReviewQuestionState | undefined {
   if (request.action === "explain-move")
@@ -108,17 +121,25 @@ export function checkReviewQuestion(
   };
 }
 
-function explainReviewMove(
+export function reviewMove(
   state: ReviewQuestionState,
   recorded?: RecordedReviewMove,
-): ReviewQuestionState | undefined {
+): Move | undefined {
   const move =
     state.move ??
     (recorded &&
       new Chess(recorded.fenBefore)
         .moves({ verbose: true })
         .find(({ lan }) => lan === recorded.uci));
-  if (move?.after !== state.fen) return undefined;
+  return move?.after === state.fen ? move : undefined;
+}
+
+function explainReviewMove(
+  state: ReviewQuestionState,
+  recorded?: RecordedReviewMove,
+): ReviewQuestionState | undefined {
+  const move = reviewMove(state, recorded);
+  if (!move) return undefined;
 
   const board = new Chess(state.fen);
   const moveCue = { from: move.from, to: move.to, kind: "move" as const };

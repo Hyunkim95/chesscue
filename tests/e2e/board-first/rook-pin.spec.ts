@@ -378,3 +378,44 @@ for (const entry of [
     ).toHaveCount(1);
   });
 }
+
+test("Rook compares a named alternative and replays its decisive outcome", async ({
+  page,
+}) => {
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (!body.includes("replayPly")) {
+      await route.abort();
+      return;
+    }
+    expect(body).toContain("g6g7");
+    expect(body).toContain("g6b1");
+    await modelReply(route, { action: "compare-move", alternativeUci: "g6g7" });
+  });
+  await openReview(
+    page,
+    '[White "Player One"]\n[Black "Player Two"]\n[SetUp "1"]\n[FEN "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1"]\n[Result "1/2-1/2"]\n\n1. Qb1 1/2-1/2',
+    1,
+    "White",
+  );
+  await ask(
+    page,
+    "What difference would Qg7 have made instead of the move I played?",
+  );
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /Qb1.*stalemate.*Qg7#.*checkmate/i,
+    { timeout: 20_000 },
+  );
+  await expect(
+    page.getByRole("gridcell", { name: /^White queen on b1/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "See Qg7#" }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^White queen on g7/ }),
+  ).toBeVisible();
+  await expect(page.locator(".rook-bubble__text")).toContainText("checkmate");
+  await page.getByRole("button", { name: /Reset/ }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^White queen on b1/ }),
+  ).toBeVisible();
+});

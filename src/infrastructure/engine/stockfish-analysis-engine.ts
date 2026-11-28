@@ -38,6 +38,7 @@ interface PendingAnalysis {
   readonly signal: AbortSignal;
   readonly onAbort: () => void;
   readonly candidates: Map<number, AnalysisCandidate>;
+  readonly searchMoves: ReadonlySet<string> | undefined;
   readonly onProgress: ((analysis: PositionAnalysis) => void) | undefined;
 }
 
@@ -168,6 +169,19 @@ export class StockfishAnalysisEngine implements AnalysisEngine {
       );
     }
 
+    const searchMoves = request.searchMoves && new Set(request.searchMoves);
+    if (
+      searchMoves &&
+      (searchMoves.size === 0 ||
+        [...searchMoves].some(
+          (move) => !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move),
+        ))
+    ) {
+      return Promise.resolve(
+        err({ code: "no-analysis", message: "Invalid candidate move list." }),
+      );
+    }
+
     return new Promise((resolve) => {
       const worker = this.worker;
       if (worker === null) {
@@ -207,6 +221,7 @@ export class StockfishAnalysisEngine implements AnalysisEngine {
         signal: request.signal,
         onAbort,
         candidates: new Map(),
+        searchMoves,
         onProgress: request.onProgress,
       };
       request.signal.addEventListener("abort", onAbort, { once: true });
@@ -215,10 +230,13 @@ export class StockfishAnalysisEngine implements AnalysisEngine {
       );
       if (request.depth !== undefined) worker.postMessage("ucinewgame");
       worker.postMessage(`position fen ${request.fen}`);
+      const depth =
+        request.depth === undefined ? "" : ` depth ${String(request.depth)}`;
+      const restriction = searchMoves
+        ? ` searchmoves ${[...searchMoves].join(" ")}`
+        : "";
       worker.postMessage(
-        request.depth === undefined
-          ? `go movetime ${String(searchTimeMs)}`
-          : `go depth ${String(request.depth)} movetime ${String(searchTimeMs)}`,
+        `go${depth} movetime ${String(searchTimeMs)}${restriction}`,
       );
     });
   }
@@ -270,6 +288,12 @@ export class StockfishAnalysisEngine implements AnalysisEngine {
 
     const info = parseInfoCandidate(line);
     if (info !== null && this.analysis !== null) {
+      if (
+        this.analysis.searchMoves &&
+        (!this.analysis.searchMoves.has(info.candidate.uci) ||
+          /\b(?:upperbound|lowerbound)\b/.test(line))
+      )
+        return;
       const previous = this.analysis.candidates.get(info.multiPv);
       if (previous === undefined || info.candidate.depth >= previous.depth) {
         this.analysis.candidates.set(info.multiPv, info.candidate);
