@@ -92,7 +92,7 @@ export function advanceSession(
             state: {
               kind: "done",
               result: {
-                outcome: "spotted",
+                outcome: session.helped ? "found-on-retry" : "spotted",
                 helped: session.helped,
                 explorations: session.explored.length,
                 attempts: [],

@@ -2,6 +2,7 @@ import type { Move } from "chess.js";
 import { Chess } from "chess.js";
 
 import {
+  matchesMoveDistance,
   movesInWords,
   writtenMove,
 } from "../../domain/game/exploration-intent";
@@ -56,13 +57,16 @@ export async function readSpokenMove({
     return { kind: "unread" };
   }
   // Words that fit many moves narrow the list the reader may choose from.
-  const options = fitting.length > MAX_CHOICES ? fitting : legal;
+  const options = (fitting.length > MAX_CHOICES ? fitting : legal).filter(
+    (move) => matchesMoveDistance(text, move),
+  );
+  if (options.length === 0) return { kind: "unread" };
   const choice = await reader
     .routeVoice(
       {
         text,
         caption:
-          "A blindfold chess game: the player cannot see the board and says the move they want to play.",
+          "A blindfold chess game: the player cannot see the board and says the move they want to play. In opening descriptions, the king’s pawn is the e-file pawn and the queen’s pawn is the d-file pawn.",
         boardCanMove: false,
         controls: [],
         moves: options.map(({ lan, san }) => ({

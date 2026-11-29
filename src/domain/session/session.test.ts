@@ -105,3 +105,13 @@ describe("advanceSession", () => {
     expect(advanceSession(done, { kind: "help" })).toBe(done);
   });
 });
+
+it("records a threat spotted after a hint as assisted", () => {
+  const session = run({ kind: "help" }, { kind: "finish-spot" });
+  expect(sessionResult(session)).toMatchObject({
+    outcome: "found-on-retry",
+    helped: true,
+    attempts: [],
+  });
+  expect(advanceSession(session, { kind: "finish-spot" })).toBe(session);
+});

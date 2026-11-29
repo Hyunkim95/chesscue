@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { expect, test, type Page } from "@playwright/test";
 import { Chess } from "chess.js";
 
@@ -360,4 +362,180 @@ test("Done saves the threat spot and Today advances offline", async ({
   await page.reload();
   await expect(page.locator(".today")).toBeVisible();
   await expect(page.getByText(/Your game vs Ahmed/)).toHaveCount(0);
+});
+
+test("offline exercise controls teach without crediting a typed answer", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      LanguageModel: {
+        availability: () => Promise.resolve("available"),
+        create: () =>
+          Promise.resolve({
+            prompt: () =>
+              Promise.resolve(JSON.stringify({ fact: "wins-material:e6" })),
+            destroy: () => undefined,
+          }),
+      },
+    });
+  });
+  await seed(page);
+  await context.setOffline(true);
+  await page.goto(`/?ui=board-first#moment/${ID}%3A2`);
+  await page.reload();
+  const input = page.getByRole("textbox", { name: "Ask Rook" });
+
+  async function say(words: string) {
+    await input.fill(words);
+    await input.press("Enter");
+  }
+
+  await page.getByRole("button", { name: "Hint", exact: true }).click();
+  await expect(bubble(page)).toContainText("Look at White's knight on d4.");
+  await expect(
+    page.getByRole("heading", { name: /Is something of yours in trouble/ }),
+  ).toBeVisible();
+  await expect(page.locator("[data-move-cue-arrow='d4:e6']")).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: "Show the danger", exact: true })
+    .click();
+  await expect(bubble(page)).toContainText("White threatens Nxe6");
+  await expect(page.locator("[data-move-cue-arrow='d4:e6']")).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { name: /Is something of yours in trouble/ }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Your tries")).toHaveCount(0);
+
+  await say("That knight can win my queen.");
+  await expect(
+    page.getByRole("heading", { name: /Spotted it\./ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Find a safe move" }),
+  ).toBeEnabled();
+});
+
+test("online exercise coaching handles a request the local reader could not resolve", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      LanguageModel: {
+        availability: () => Promise.resolve("available"),
+        create: () =>
+          Promise.resolve({
+            prompt: () => Promise.resolve(JSON.stringify({ fact: "none" })),
+            destroy: () => undefined,
+          }),
+      },
+    });
+  });
+  let request = "";
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (
+      !body.includes("Why is that piece in trouble") ||
+      !body.includes("wins-material:e6")
+    ) {
+      await route.abort();
+      return;
+    }
+    request = body;
+    await route.fulfill({
+      json: {
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [
+                { text: JSON.stringify({ fact: "request-explanation" }) },
+              ],
+            },
+            finishReason: "STOP",
+          },
+        ],
+      },
+    });
+  });
+  await seed(page);
+  await page.goto(`/?ui=board-first#moment/${ID}%3A2`);
+  const input = page.getByRole("textbox", { name: "Ask Rook" });
+  await input.fill("Why is that piece in trouble?");
+  await input.press("Enter");
+  await expect(bubble(page)).toContainText("White threatens Nxe6");
+  await expect(page.locator(".rook-bubble__understood")).toHaveText(
+    "Gemini Flash understood",
+  );
+  expect(request).toContain("usedHelp");
+  await expect(
+    page.getByRole("heading", { name: /Is something of yours in trouble/ }),
+  ).toBeVisible();
+});
+
+test("the demo PGN reaches an offline Spot the Danger exercise through normal import and review", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  await page.route("**/*:generateContent*", (route) => route.abort());
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      LanguageModel: {
+        availability: () => Promise.resolve("available"),
+        create: () =>
+          Promise.resolve({
+            prompt: (contents: unknown) =>
+              Promise.resolve(
+                JSON.stringify({
+                  fact: JSON.stringify(contents).includes(
+                    "knight is threatening my queen on e6",
+                  )
+                    ? "wins-material:e6"
+                    : "none",
+                }),
+              ),
+            destroy: () => undefined,
+          }),
+      },
+    });
+  });
+  const pgn = readFileSync(
+    new URL("../../../demo/rook-hybrid/spot-the-danger.pgn", import.meta.url),
+    "utf8",
+  );
+
+  await page.goto("/?ui=board-first#import");
+  await page.getByLabel("Paste completed PGN games").fill(pgn);
+  await page.getByRole("radio", { name: "I played Black" }).check();
+  await page.getByRole("button", { name: "Import games", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Move 13: a chance you missed" })
+    .click({ timeout: 40_000 });
+  await page.getByRole("button", { name: "Try it", exact: true }).click();
+  await expect(
+    page.getByRole("heading", {
+      name: "White just played Nxd4. Is something of yours in trouble?",
+    }),
+  ).toBeVisible();
+
+  await context.setOffline(true);
+  expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+  const input = page.getByRole("textbox", { name: "Ask Rook" });
+  await input.fill("White's knight is threatening my queen on e6");
+  await input.press("Enter");
+  await expect(bubble(page)).toContainText("White threatens Nxe6");
+  await expect(page.locator(".rook-bubble__understood")).toHaveText(
+    "Gemini Nano understood · queen on e6 can be won",
+  );
+  await page.getByRole("button", { name: "Find a safe move" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Keep everything safe/ }),
+  ).toBeVisible();
+  await square(page, "Black bishop on d6").click();
+  await square(page, "Empty b4").click();
+  await page.getByRole("button", { name: "Done ✓" }).click({ timeout: 20_000 });
+  await expect(page.getByText("You spotted it! ✨")).toBeVisible();
 });

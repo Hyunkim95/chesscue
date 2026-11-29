@@ -2,6 +2,7 @@ import {
   Chess,
   SQUARES,
   type Color,
+  type Move,
   type PieceSymbol,
   type Square,
 } from "chess.js";
@@ -53,6 +54,14 @@ export const rankOf = (square: Square) => square.charCodeAt(1) - 49;
 export function squareAt(file: number, rank: number): Square | undefined {
   if (file < 0 || file > 7 || rank < 0 || rank > 7) return undefined;
   return SQUARES[(7 - rank) * 8 + file];
+}
+
+// A capture removes a piece from the destination, or from the adjacent
+// square for en passant.
+export function capturedSquare(move: Move): Square {
+  if (!move.isEnPassant()) return move.to;
+  const square = move.to.charAt(0) + move.from.charAt(1);
+  return SQUARES.find((candidate) => candidate === square) ?? move.to;
 }
 
 export function linesFor(type: PieceSymbol) {
@@ -174,4 +183,36 @@ export function staticExchange(board: Chess, square: Square, side: Color) {
     gains[depth - 1] = -Math.max(-(gains[depth - 1] ?? 0), gains[depth] ?? 0);
   }
   return gains[0] ?? 0;
+}
+
+// Trace a slider that already attacks the piece toward its own king. The
+// intervening squares distinguish an actual pin from a blocked alignment.
+export function kingAlignment(board: Chess, target: Square) {
+  const piece = board.get(target);
+  if (!piece || piece.type === "k") return undefined;
+  const attackers = board.attackers(target, opponent(piece.color));
+  for (const source of attackers) {
+    const slider = board.get(source);
+    if (!slider) continue;
+    for (const ray of linesFor(slider.type)) {
+      const [first] = lineHits(board, source, ray);
+      if (first !== target) continue;
+      const blockers: Square[] = [];
+      const [df, dr] = ray;
+      for (
+        let file = fileOf(target) + df, rank = rankOf(target) + dr;
+        ;
+        file += df, rank += dr
+      ) {
+        const square = squareAt(file, rank);
+        if (!square) break;
+        const next = board.get(square);
+        if (!next) continue;
+        if (next.type === "k" && next.color === piece.color)
+          return { source, target, king: square, blockers };
+        blockers.push(square);
+      }
+    }
+  }
+  return undefined;
 }

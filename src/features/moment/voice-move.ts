@@ -1,25 +1,6 @@
 import { Chess } from "chess.js";
 
-const rankWords = [
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-];
-
-export function voiceNotation(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(
-      /\b([a-h])\s+(one|two|three|four|five|six|seven|eight|[1-8])\b/g,
-      (_, file: string, rank: string) =>
-        file + String(Number(rank) || rankWords.indexOf(rank) + 1),
-    );
-}
+import { voiceNotation } from "../../domain/game/voice-notation";
 
 // A spoken move is a direct instruction. Questions, negations and partial
 // descriptions stay outside this grammar.
