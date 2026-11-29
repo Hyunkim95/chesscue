@@ -875,7 +875,9 @@ test("Rook focuses on the checked reply that answers the player's comparison que
     const body = route.request().postData() ?? "";
     if (body.includes("teachingOptions")) {
       teachingRequest = body;
-      await modelReply(route, { focus: "weaker-line" });
+      // A live turn reached the previous four-second timeout before Flash replied.
+      await new Promise<void>((resolve) => setTimeout(resolve, 4_500));
+      await modelReply(route, { focus: "weaker-line" }).catch(() => undefined);
     } else if (body.includes("what goes wrong after Na7")) {
       await modelReply(route, {
         action: "compare-move",

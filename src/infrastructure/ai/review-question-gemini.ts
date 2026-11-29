@@ -169,7 +169,7 @@ export const selectComparisonTeaching: SelectComparisonTeaching = async (
     },
     thinkingLevel: "LOW",
     maxOutputTokens: 256,
-    timeoutMs: 4_000,
+    timeoutMs: 8_000,
   });
   const text = await model?.generate(
     JSON.stringify({ question, teachingOptions }),
