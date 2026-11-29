@@ -79,3 +79,47 @@ test("when Gemini fails, Rook keeps his own answer", async ({ page }) => {
   await expect(page.locator(".rook-bubble__text")).not.toHaveText(ANSWER);
   await expect(page.locator(".rook-bubble__text")).not.toHaveText("");
 });
+
+test("a follow-up hint points to the defender of the move just discussed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.route("**/*:generateContent*", async (route) => {
+    await route.fulfill({
+      json: {
+        candidates: [{ content: { parts: [{ text: '{"intent":"hint"}' }] } }],
+      },
+    });
+  });
+  await page.goto("/?ui=board-first#moment/puzzle%3A0K5pu");
+  await expect(
+    page.getByRole("heading", { name: "White to move" }),
+  ).toBeVisible({ timeout: 30_000 });
+  const input = page.getByRole("textbox", { name: "Ask Rook" });
+  const bubble = page.locator(".rook-bubble__text");
+  const ask = async (text: string) => {
+    await input.fill(text);
+    await input.press("Enter");
+  };
+
+  await ask("why does knight to g5 not work");
+  await expect(bubble).toHaveText("Ng5+ checks my king.");
+  await ask("what should i be looking for");
+  await expect(bubble).toContainText(/knight on e4.*take your knight.*Ng5\+/);
+  await expect(bubble).not.toContainText("Qxe4");
+  await expect(
+    page.getByRole("gridcell", { name: /^Black knight on e4/ }),
+  ).toHaveClass(/chess-board__square--outline-coral/);
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on f3/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Mark it for me", exact: true }),
+  ).toHaveCount(0);
+
+  await ask("why does knight to g5 not work");
+  await expect(bubble).toHaveText("Ng5+ checks my king.");
+  await page.getByRole("button", { name: /Reset/ }).click();
+  await ask("what should i be looking for");
+  await expect(bubble).toContainText("I can mark every check");
+});

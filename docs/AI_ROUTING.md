@@ -55,6 +55,8 @@ A useful contract returns an intent label, a checked evidence ID, and optionally
 
 For example, after Qa4 or Qd2, Chess.js can show that both moves save the white queen. It can also show that Black’s Qa5 gives check after Qa4 and that the queen on d2 blocks the line to e1. For a follow-up of “why?”, render that difference directly. Nano can use the learner’s explanation to choose what to ask next. Repeating Stockfish’s preference gives the player no additional evidence.
 
+While solving a Moment, a hint request immediately after a question about a move uses that move on the same board. When Chess.js verifies a defender can take the piece without coming out behind in the immediate exchange, Rook points to that defender and leaves the board at the original position. The hint counts as help and keeps the solution covered. A hint without a usable move or defence still offers the usual scan.
+
 ## Account for device and privacy limits
 
 - Check availability on the actual Chrome profile. Initialize Nano after a user gesture. Model installation depends on the browser and device, and the first download can take minutes. Keep cold-start, unsupported, offline, and failed-validation paths usable. [Firebase hybrid Web setup](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started)

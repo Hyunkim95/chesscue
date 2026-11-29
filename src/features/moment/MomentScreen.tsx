@@ -46,7 +46,10 @@ import {
   type StoryGoal,
 } from "../../domain/analysis/line-storyboard";
 import { PIECE_NAME } from "../../domain/analysis/board-relations";
-import { scanHint } from "../../domain/analysis/forcing-moves";
+import {
+  directCaptureReply,
+  scanHint,
+} from "../../domain/analysis/forcing-moves";
 import type { WhyInput } from "../../domain/analysis/why-packet";
 import {
   sacrificeStoryboard,
@@ -668,9 +671,12 @@ export function MomentScreen({
   const spotActive = danger !== undefined && spot.kind !== "finding";
   const looking = danger !== undefined && spotting(spot);
   // The last question Nano read, while "Ask Flash" can re-read it.
-  const [flashRetry, setFlashRetry] = useState<
-    Parameters<typeof askRook>[0] | undefined
-  >();
+  const [flashRetry, setFlashRetry] = useState<{
+    readonly question: Parameters<typeof askRook>[0];
+    readonly discussedMove: Move | undefined;
+  }>();
+  // A move from the preceding question, tied to the board it was asked on.
+  const moveQuestion = useRef<Move | undefined>(undefined);
   const [say, setSay] = useState<Say>({
     text: danger
       ? spotLine(danger, moment.fen, startSpot)
@@ -1724,6 +1730,8 @@ export function MomentScreen({
   }
 
   function reset() {
+    moveQuestion.current = undefined;
+    setFlashRetry(undefined);
     setClaim(undefined);
     setBuilt([]);
     setLine((current) =>
@@ -1990,6 +1998,7 @@ export function MomentScreen({
   }
 
   function act(action: RoutedAction, understood?: string) {
+    moveQuestion.current = undefined;
     setConfirm(undefined);
     setChoices(undefined);
     const fen = view.fen;
@@ -2308,7 +2317,11 @@ export function MomentScreen({
 
   // A typed question is answered where the player is looking. Anything that
   // would move the board is offered as a button instead of done.
-  function answerInPlace(action: RoutedAction, understood: string) {
+  function answerInPlace(
+    action: RoutedAction,
+    understood: string,
+    discussedMove?: Move,
+  ) {
     const offer = (label: string, text: string) => {
       setChoices(undefined);
       setConfirm({ kind: "confirm", action, label, understood });
@@ -2321,14 +2334,39 @@ export function MomentScreen({
           "I can play the answer for you. That ends this try.",
         );
         return;
-      case "scan":
+      case "scan": {
+        if (solving && !view.previewTag && discussedMove?.before === view.fen) {
+          const defence = directCaptureReply(discussedMove);
+          if (defence) {
+            send({ kind: "explore", key: "ask:scan" }, { kind: "help" });
+            showAnswer(
+              {
+                text: `Look at my ${PIECE_NAME[defence.piece]} on ${defence.from}. It can take your ${PIECE_NAME[discussedMove.piece]} if you play ${discussedMove.san}. What could you change first?`,
+                arrows: [{ from: defence.from, to: defence.to, kind: "reply" }],
+                outlines: [{ square: defence.from, tone: "coral" }],
+              },
+              understood,
+            );
+            return;
+          }
+        }
         offer(
           "Mark it for me",
           "I can mark every check, capture and threat for you.",
         );
         return;
+      }
       case "why":
       case "what-if": {
+        if (
+          solving &&
+          atStart &&
+          !view.previewTag &&
+          action.uci !== moment.bestUci
+        )
+          moveQuestion.current = new Chess(view.fen)
+            .moves({ verbose: true })
+            .find(({ lan }) => lan === action.uci);
         const found = reasonInPlace(action.uci);
         if (found === SEARCH) {
           setChoices(undefined);
@@ -2504,6 +2542,8 @@ export function MomentScreen({
   }
 
   async function ask(text: string) {
+    const discussedMove = moveQuestion.current;
+    moveQuestion.current = undefined;
     setVoiceOffer(undefined);
     // A reply to "Which move?" is read against the options first: the move,
     // either of its squares, or the words, among those options only.
@@ -2681,20 +2721,20 @@ export function MomentScreen({
     const outcome = await whileBusy(
       askRook(question, controller.current.signal),
     );
-    await answer(question, outcome);
+    await answer(question, outcome, discussedMove);
   }
 
   // "Ask Flash": the last question Nano read, read again by Gemini Flash on
   // the player's key.
   async function rereadWithFlash() {
-    const question = flashRetry;
-    if (!question || !askFlash) return;
+    if (!flashRetry || !askFlash) return;
+    const { question, discussedMove } = flashRetry;
     setFlashRetry(undefined);
     setSay({ text: "Let me think…", mood: "think" });
     const outcome = await whileBusy(
       askFlash(question, controller.current.signal),
     );
-    await answer(question, outcome);
+    await answer(question, outcome, discussedMove);
   }
 
   // Acts on what a model understood. A question Nano read can be re-read by
@@ -2703,13 +2743,16 @@ export function MomentScreen({
   async function answer(
     question: Parameters<typeof askRook>[0],
     outcome: QuestionOutcome,
+    discussedMove: Move | undefined,
   ) {
     const { text } = question;
     const byNano =
       outcome.kind !== "unrouted" &&
       outcome.understood.startsWith("Gemini Nano");
     setFlashRetry(
-      byNano && models?.flash === "ready" && askFlash ? question : undefined,
+      byNano && models?.flash === "ready" && askFlash
+        ? { question, discussedMove }
+        : undefined,
     );
     if (
       outcome.kind === "unrouted" &&
@@ -2732,7 +2775,7 @@ export function MomentScreen({
     switch (outcome.kind) {
       case "act":
         if (movesBoard(outcome.action)) {
-          answerInPlace(outcome.action, outcome.understood);
+          answerInPlace(outcome.action, outcome.understood, discussedMove);
           return;
         }
         act(outcome.action, outcome.understood);
@@ -2746,7 +2789,7 @@ export function MomentScreen({
         // confirmed; anything that would move the board becomes a button.
         if (outcome.action.kind !== "done") {
           if (movesBoard(outcome.action))
-            answerInPlace(outcome.action, outcome.understood);
+            answerInPlace(outcome.action, outcome.understood, discussedMove);
           else act(outcome.action, outcome.understood);
           return;
         }
