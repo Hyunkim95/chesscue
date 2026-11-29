@@ -313,6 +313,12 @@ test("telling Rook you are bad at calculating brings a line from your games to T
     "Tell Rook what you'd like to work on…",
     { timeout: 30_000 },
   );
+  await ask.fill("I don't know what to practise");
+  await ask.press("Enter");
+  await expect(page.locator(".rook-bubble__text")).toHaveText(
+    /^Let's start with this one from your game vs .+\. Something here is worth a second look\.$/,
+  );
+  await shot(page, "today-talk-pick.png");
   await ask.fill("I'm so bad at calculating the moves");
   await ask.press("Enter");
   await expect(page.locator(".rook-bubble__text")).toHaveText(
