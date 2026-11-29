@@ -91,6 +91,7 @@ export type ReviewBoardCheck =
   | {
       readonly action: "inspect-pin";
       readonly target: Square;
+      readonly piece?: PinSubjectType | undefined;
       readonly blocker?: Square | undefined;
       readonly destination?: Square | undefined;
     }
@@ -195,7 +196,12 @@ export function checkReviewQuestion(
 
   const board = new Chess(state.fen);
   const piece = board.get(request.target);
-  if (!piece || piece.type === "k") return undefined;
+  if (
+    !piece ||
+    piece.type === "k" ||
+    (request.piece !== undefined && piece.type !== request.piece)
+  )
+    return undefined;
 
   const checked = checkPin(state, board, request.target, {
     blocker: request.blocker,

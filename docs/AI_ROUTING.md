@@ -106,8 +106,9 @@ The browser test also drives the speech handler with simulated transcripts and c
 
 1. Import the [Ruy Lopez replay](../demo/rook-hybrid/review.pgn) and choose White. Pause after Bb5, ask the pin question above, and preview d6.
 2. On that preview, ask “Should White castle or retreat the bishop to a4 here?” Open the castling line and ask what White achieved. Rook shows both castling moves on the board. “Back to comparison” keeps the pawn on d6 and restores White’s king to e1. “Reset to replay” puts the pawn back on d7.
-3. With Chrome’s local model available, go offline and import the [Spot the Danger replay](../demo/rook-hybrid/spot-the-danger.pgn) as Black. Choose **Move 13: a chance you missed**, then **Try it**. Type “White’s knight is threatening my queen on e6.” Rook marks the checked threat and offers **Find a safe move** without a tap on the queen. Choose it, play Bb4+, then select **Done ✓** to complete the practice turn.
-4. In a fresh offline Blindfold game, type “the king’s pawn, two squares up” and confirm the e4 offer.
+3. Online, import the [knight comparison replay](../demo/rook-hybrid/compare-knight.pgn) as White. Pause after Na7 and ask “Please show what goes wrong after Na7, compared with Nc7+.” Choose **See Na7**, then **Next comparison move** to see `Rxa7`. **Back to comparison** restores the knight on a7.
+4. With Chrome’s local model available, go offline and import the [Spot the Danger replay](../demo/rook-hybrid/spot-the-danger.pgn) as Black. Choose **Move 13: a chance you missed**, then **Try it**. Type “White’s knight is threatening my queen on e6.” Rook marks the checked threat and offers **Find a safe move** without a tap on the queen. Choose it, play Bb4+, then select **Done ✓** to complete the practice turn.
+5. In a fresh offline Blindfold game, type “the king’s pawn, two squares up” and confirm the e4 offer.
 
 The Review rehearsal ran at 320 and 420 px with live Stockfish and simulated Flash responses. The Spot the Danger replay was imported and analyzed in the unpacked extension from a clean history. On-device Nano accepted the threat description with Chrome offline, and Bb4+ completed the practice turn. The Blindfold rehearsal also ran with live offline Nano. Live Flash interpretation was verified separately. A live teaching-focus attempt reached the previous four-second deadline, and the checked fallback appeared.
 
@@ -117,7 +118,11 @@ One approved synthetic comparison used Gemini 3.8 Flash on `chesscue-hybrid-ai-2
 
 A separately approved request replayed the verified interpretation locally and forwarded only the teaching-focus request. Review reached its four-second teaching timeout and showed the checked fallback in 4.9 seconds. Closing the verification session after the fallback interrupted observation of the pending HTTP response, so there is no verified live focus decision from that run. The teaching request can now use up to eight seconds within the existing 20-second end-to-end limit. A simulated response delayed by 4.5 seconds verifies that the app can accept the later choice.
 
-A browser test supplied the comparison focus in the first Flash response and ran Stockfish locally. Rook explained that `Rxa7` takes the knight after `Na7`, kept the recorded board in place, and offered both lines for replay. The harness observed one model request. Flash's ability to supply that focus in a live response remains unverified.
+The unpacked Chrome extension now verifies the comparison with one live Flash request. Flash selected `b5c7` and the played line. In 6.9 seconds Rook showed that `Rxa7` takes the undefended knight after `Na7`. Both lines were available for replay, and **Back to comparison** restored the question's board. An earlier run of the same turn took 4.9 seconds.
+
+A live follow-up about the Ruy Lopez diagonal exposed a mismatch between the model prompt and the accepted response. Flash identified the knight on c6 and included its type, which the parser rejected. The app now accepts the optional type and checks it against the piece on the displayed square. On the same follow-up, Rook identified the d7 blocker, highlighted the four relevant squares, and showed that `Nce7` was legal in 4.4 seconds. The half-open-file question also took 4.4 seconds, with the replay kept at the same ply.
+
+Seven live requests under the $5 approval, including diagnosis and retests, reported 11,161 input tokens and 156 output tokens. The estimated inference cost was $0.009 at the published November 2026 Standard rates. [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash)
 
 ### Offline Nano explanation probe
 

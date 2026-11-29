@@ -238,7 +238,8 @@ test("online interpretation checks an objection against the prior pin on the dis
     await modelReply(route, {
       action: "inspect-pin",
       target: received.length === 3 ? "a3" : "c6",
-      blocker: "d7",
+      ...(received.length === 2 ? { piece: "n" } : { blocker: "d7" }),
+      ...(received.length === 4 ? { piece: "r" } : {}),
     });
   });
   await openReview(page);
@@ -280,6 +281,11 @@ test("online interpretation checks an objection against the prior pin on the dis
   await expect(page.locator(".chess-board__square--outline-coral")).toHaveCount(
     0,
   );
+
+  await ask(page, "Can the bishop's diagonal get through to the king?");
+  await expect(bubble).toContainText("Ask about a pin");
+  expect(received).toHaveLength(4);
+  await expect(page.locator(".rook-bubble__understood")).toHaveCount(0);
 
   await ask(page, "What if that pawn moves to d6?");
   await expect(bubble).toContainText("d7 is empty");
@@ -867,8 +873,10 @@ test("Rook brings the player back to the exact preview after a comparison follow
   ).toBeVisible();
 });
 
-const forkComparisonPgn =
-  '[White "Demo White"]\n[Black "Demo Black"]\n[SetUp "1"]\n[FEN "r3k3/7p/8/1N6/8/8/4P3/4K3 w - - 0 1"]\n[Result "1/2-1/2"]\n\n1. Na7 Rxa7 1/2-1/2';
+const forkComparisonPgn = readFileSync(
+  new URL("../../../demo/rook-hybrid/compare-knight.pgn", import.meta.url),
+  "utf8",
+);
 
 test("Rook explains the named comparison line with one Flash request", async ({
   page,
