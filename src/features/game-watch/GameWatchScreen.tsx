@@ -423,8 +423,17 @@ export function GameWatchScreen({
         : undefined;
     if (!isCurrent()) return;
 
+    const preferredLine = compares ? action.preferredLine : undefined;
+    const preferredTeaching = compared?.teachingOptions.find(
+      (option) =>
+        option.branch === preferredLine &&
+        (option.branch === "played" || second !== undefined),
+    );
     const focus =
-      compared && compared.teachingOptions.length > 1 && !signal.aborted
+      !preferredTeaching &&
+      compared &&
+      compared.teachingOptions.length > 1 &&
+      !signal.aborted
         ? await selectComparisonTeaching?.(
             text,
             compared.teachingOptions,
@@ -432,9 +441,9 @@ export function GameWatchScreen({
           ).catch(() => undefined)
         : undefined;
     if (!isCurrent()) return;
-    const teaching = compared?.teachingOptions.find(
-      (option) => option.focus === focus,
-    );
+    const teaching =
+      preferredTeaching ??
+      compared?.teachingOptions.find((option) => option.focus === focus);
     const taught =
       compared && teaching
         ? { ...compared, summary: teaching.explanation }

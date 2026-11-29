@@ -867,6 +867,48 @@ test("Rook brings the player back to the exact preview after a comparison follow
   ).toBeVisible();
 });
 
+const forkComparisonPgn =
+  '[White "Demo White"]\n[Black "Demo Black"]\n[SetUp "1"]\n[FEN "r3k3/7p/8/1N6/8/8/4P3/4K3 w - - 0 1"]\n[Result "1/2-1/2"]\n\n1. Na7 Rxa7 1/2-1/2';
+
+test("Rook explains the named comparison line with one Flash request", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  await page.route("**/*:generateContent*", async (route) => {
+    const body = route.request().postData() ?? "";
+    requests.push(body);
+    if (body.includes("what goes wrong after Na7") && requests.length === 1) {
+      await modelReply(route, {
+        action: "compare-move",
+        alternativeUci: "b5c7",
+        preferredLine: "played",
+      });
+    } else {
+      await route.abort();
+    }
+  });
+  await openReview(page, forkComparisonPgn, 1, "White");
+  await ask(page, "Please show what goes wrong after Na7, compared with Nc7+.");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    /After Na7.*Rxa7.*knight/i,
+    { timeout: 20_000 },
+  );
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on a7/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "See Nc7+" })).toBeVisible();
+  await page.getByRole("button", { name: "See Na7" }).click();
+  await page.getByRole("button", { name: "Next comparison move" }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^Black rook on a7/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to comparison" }).click();
+  await expect(
+    page.getByRole("gridcell", { name: /^White knight on a7/ }),
+  ).toBeVisible();
+  expect(requests).toHaveLength(1);
+});
+
 test("Rook focuses on the checked reply that answers the player's comparison question", async ({
   page,
 }) => {
@@ -887,12 +929,7 @@ test("Rook focuses on the checked reply that answers the player's comparison que
       await route.abort();
     }
   });
-  await openReview(
-    page,
-    '[White "Demo White"]\n[Black "Demo Black"]\n[SetUp "1"]\n[FEN "r3k3/7p/8/1N6/8/8/4P3/4K3 w - - 0 1"]\n[Result "1/2-1/2"]\n\n1. Na7 Rxa7 1/2-1/2',
-    1,
-    "White",
-  );
+  await openReview(page, forkComparisonPgn, 1, "White");
   await ask(page, "Please show what goes wrong after Na7, compared with Nc7+.");
   await expect(page.locator(".rook-bubble__text")).toContainText(
     /After Na7.*Rxa7.*knight/i,

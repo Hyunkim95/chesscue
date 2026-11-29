@@ -27,8 +27,10 @@ export const sideName = (color: "w" | "b") =>
   color === "w" ? "White" : "Black";
 
 export const PIN_SUBJECT_TYPES = ["p", "n", "b", "r", "q"] as const;
+export const COMPARISON_BRANCHES = ["played", "alternative"] as const;
 
 type PinSubjectType = (typeof PIN_SUBJECT_TYPES)[number];
+export type ComparisonBranch = (typeof COMPARISON_BRANCHES)[number];
 
 export interface ReviewQuestionState {
   readonly fen: string;
@@ -77,7 +79,7 @@ export interface ReviewQuestionContext {
   readonly referencedConcept?: ReviewConcept | undefined;
   readonly comparisonSteps?:
     | readonly {
-        readonly branch: "played" | "alternative";
+        readonly branch: ComparisonBranch;
         readonly step: number;
         readonly san: string;
         readonly caption: string;
@@ -114,15 +116,17 @@ export type ReviewQuestionAction =
   | {
       readonly action: "compare-move";
       readonly alternativeUci?: string | undefined;
+      readonly preferredLine?: ComparisonBranch | undefined;
     }
   | {
       readonly action: "compare-position";
       readonly firstUci: string;
       readonly secondUci?: string | undefined;
+      readonly preferredLine?: ComparisonBranch | undefined;
     }
   | {
       readonly action: "show-comparison-step";
-      readonly branch: "played" | "alternative";
+      readonly branch: ComparisonBranch;
       readonly step: number;
     }
   | { readonly action: "inspect-repetition" };

@@ -75,6 +75,54 @@ describe("compare review moves", () => {
     );
   });
 
+  it.each(["played", "alternative"] as const)(
+    "ties the checked refutation to the %s branch when it scores lower",
+    async (weakerBranch) => {
+      const position = "r3k3/7p/8/1N6/8/8/4P3/4K3 w - - 0 1";
+      const stockfish = engine(14);
+      stockfish.analyze.mockResolvedValueOnce(
+        ok({
+          candidates: [
+            {
+              uci: "b5c7",
+              evaluationCpFromSideToMove: 400,
+              depth: 14,
+              principalVariation: ["b5c7", "e8d8", "c7a8"],
+            },
+            {
+              uci: "b5a7",
+              evaluationCpFromSideToMove: -400,
+              depth: 14,
+              principalVariation: ["b5a7", "a8a7"],
+            },
+          ],
+        }),
+      );
+      const [first, second] =
+        weakerBranch === "played"
+          ? (["b5a7", "b5c7"] as const)
+          : (["b5c7", "b5a7"] as const);
+      const result = await compareReviewMoves(
+        stockfish,
+        new Chess(position).move(first),
+        second,
+        signal(),
+      );
+      const stronger = result?.teachingOptions.find(
+        ({ focus }) => focus === "stronger-line",
+      );
+      const weaker = result?.teachingOptions.find(
+        ({ focus }) => focus === "weaker-line",
+      );
+      expect(stronger?.branch).toBe(
+        weakerBranch === "played" ? "alternative" : "played",
+      );
+      expect(stronger?.explanation).toContain("Nxa8");
+      expect(weaker?.branch).toBe(weakerBranch);
+      expect(weaker?.explanation).toContain("Rxa7");
+    },
+  );
+
   it("rejects a different depth and any continuation after a terminal position", async () => {
     await expect(
       compareReviewMoves(engine(13), played(), "g6g7", signal()),

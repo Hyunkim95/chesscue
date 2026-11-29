@@ -8,6 +8,7 @@ import {
   explainAllowedLine,
   explainMissedLine,
 } from "../../domain/analysis/explain-miss";
+import type { ComparisonBranch } from "../../domain/analysis/review-question";
 import { REVIEW_MOVE_TOLERANCE_CP } from "../../domain/analysis/review-training";
 import type { AnalysisCandidate, AnalysisEngine } from "./analysis-engine";
 
@@ -22,6 +23,7 @@ export interface CheckedReviewLine {
 
 export interface ComparisonTeachingOption {
   readonly focus: "stronger-line" | "weaker-line";
+  readonly branch: ComparisonBranch;
   readonly explanation: string;
 }
 
@@ -183,8 +185,16 @@ export async function compareReviewMoves(
   const teachingOptions: readonly ComparisonTeachingOption[] =
     payoff && missed
       ? [
-          { focus: "stronger-line", explanation: payoff },
-          { focus: "weaker-line", explanation: missed },
+          {
+            focus: "stronger-line",
+            branch: gap > 0 ? "alternative" : "played",
+            explanation: payoff,
+          },
+          {
+            focus: "weaker-line",
+            branch: gap > 0 ? "played" : "alternative",
+            explanation: missed,
+          },
         ]
       : [];
   return {
