@@ -56,12 +56,16 @@ for (const width of [320, 420])
     await expect(
       page.getByRole("group", { name: "Step through the line" }),
     ).toContainText("Step 1 of");
+    // Labelled as the cloud model's checked words.
+    const tag = page.locator(".rook-bubble__understood");
+    await expect(tag).toHaveText("Gemini Flash · checked against the board");
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('\\"bestMove\\":\\"Qxg5+\\"');
     await page.getByRole("button", { name: "Next step" }).click();
     await expect(bubble).not.toHaveText(WHY);
     await page.getByRole("button", { name: "Previous step" }).click();
     await expect(bubble).toHaveText(WHY);
+    await expect(tag).toHaveText("Gemini Flash · checked against the board");
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,

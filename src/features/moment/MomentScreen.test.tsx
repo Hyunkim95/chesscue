@@ -818,6 +818,7 @@ it("discards a voice decision when the player changes the screen while routing",
   ).toBeNull();
 });
 
+const CHECKED = "Gemini Flash · checked against the board";
 const WHY =
   "Nxg5+ attacks your king and your queen on e6 at once, so after you move the king I take the queen.";
 
@@ -838,10 +839,16 @@ it("says why the move works in the writer's checked words online", async () => {
   await waitFor(() => {
     expect(bubble()).toHaveTextContent(WHY);
   });
+  // The cloud's checked words are labelled; Rook's own captions are not.
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
   // The board still shows the point's frame, stepped one at a time.
   expect(
     screen.getByRole("group", { name: "Step through the line" }),
   ).toHaveTextContent("Step 1 of 3");
+  fireEvent.click(screen.getByRole("button", { name: "Next step" }));
+  expect(screen.queryByText(CHECKED)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Previous step" }));
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
 });
 
 it("swaps in a late why while the opening frame is still shown", async () => {
@@ -854,12 +861,14 @@ it("swaps in a late why while the opening frame is still shown", async () => {
   await solveFork();
   fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
   expect(bubble()).toHaveTextContent(/^Nxg5\+ wins a queen/);
+  expect(screen.queryByText(CHECKED)).toBeNull();
   act(() => {
     answer(WHY);
   });
   await waitFor(() => {
     expect(bubble()).toHaveTextContent(WHY);
   });
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
 });
 
 it("keeps the code caption when the why is not written", async () => {
@@ -871,6 +880,7 @@ it("keeps the code caption when the why is not written", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(bubble()).toHaveTextContent(/^Nxg5\+ wins a queen/);
+  expect(screen.queryByText(CHECKED)).toBeNull();
 });
 
 it("never asks for a written why offline", async () => {

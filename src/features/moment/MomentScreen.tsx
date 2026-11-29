@@ -437,6 +437,9 @@ const voiceAliases: Readonly<Record<string, readonly string[]>> = {
 const SEARCH = Symbol("search");
 // SLO-013: a complete verified explanation within 20 seconds.
 const WHY_BUDGET_MS = 20_000;
+// Beside words the cloud model wrote and the fact check passed, so the
+// player can tell them from Rook's code-written captions.
+const CHECKED_CLOUD_TAG = "Gemini Flash · checked against the board";
 
 // The one option a reply to "Which move?" names, if exactly one fits.
 function pickedChoice<T extends { readonly move: SanMove }>(
@@ -918,7 +921,9 @@ export function MomentScreen({
             : current;
         });
         setSay((current) =>
-          current.text === codeCaption ? { ...current, text } : current,
+          current.text === codeCaption
+            ? { ...current, text, understood: CHECKED_CLOUD_TAG }
+            : current,
         );
       });
     return () => {
@@ -1010,7 +1015,15 @@ export function MomentScreen({
     setStory(next);
     setSelected(undefined);
     setView(frameView(frame));
-    setSay({ text: frame.caption, mood: next.mood, understood });
+    setSay({
+      text: frame.caption,
+      mood: next.mood,
+      understood:
+        understood ??
+        (whyText !== undefined && frame.caption === whyText
+          ? CHECKED_CLOUD_TAG
+          : undefined),
+    });
   }
 
   function stepTo(step: number) {
@@ -1505,7 +1518,7 @@ export function MomentScreen({
     setSay({
       text: answer,
       mood: "idle",
-      understood: "Gemini Flash · checked against the board",
+      understood: CHECKED_CLOUD_TAG,
     });
     return true;
   }
