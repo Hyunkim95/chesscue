@@ -48,12 +48,16 @@ import {
   MomentScreen,
   type MomentSpec,
 } from "../../features/moment/MomentScreen";
-import { ProfileScreen } from "../../features/profile/ProfileScreen";
+import {
+  ProfileScreen,
+  type NanoStatus,
+} from "../../features/profile/ProfileScreen";
 import { rankArt } from "../../features/progression/rank-art";
 import { RecapScreen } from "../../features/recap/RecapScreen";
 import { SkyScreen } from "../../features/sky/SkyScreen";
 import { TodayScreen, type TodayState } from "../../features/today/TodayScreen";
 import { detectOnDeviceCapability } from "../../infrastructure/ai/on-device-capability";
+import { loadFirebaseClientConfig } from "../../infrastructure/config/firebase-environment";
 import { StockfishAnalysisEngine } from "../../infrastructure/engine/stockfish-analysis-engine";
 import type { PlayerHistory } from "../../infrastructure/persistence/player-history";
 import { AppShell } from "../../shared/navigation/AppShell";
@@ -88,6 +92,10 @@ import { forgetSavedGeminiKey } from "../../infrastructure/persistence/gemini-ke
 import { serialEngine } from "./serial-engine";
 
 const engine = serialEngine(new StockfishAnalysisEngine());
+// Whether this build reaches Gemini through Firebase AI Logic at all, read
+// from configuration so Firebase stays out of the first load (SLO-014).
+const firebaseConfig = loadFirebaseClientConfig();
+const cloudConfigured = firebaseConfig.ok && firebaseConfig.value !== null;
 const pack = followUpPackSchema.parse(puzzlePack);
 const stages: readonly CurriculumStage[] = curriculum.stages.map((stage) => ({
   stageId: stage.id,
@@ -368,6 +376,26 @@ export function BoardFirstScreens({
     let live = true;
     void detectOnDeviceCapability().then((capability) => {
       if (live) setNanoReady(capability.status === "available");
+    });
+    return () => {
+      live = false;
+    };
+  }, [view]);
+
+  // Profile's "How Rook thinks": whether Nano is in this browser.
+  const [nanoStatus, setNanoStatus] = useState<NanoStatus>("checking");
+  useEffect(() => {
+    if (view !== "profile") return;
+    let live = true;
+    void detectOnDeviceCapability().then(({ status }) => {
+      if (!live) return;
+      setNanoStatus(
+        status === "available"
+          ? "ready"
+          : status === "downloadable" || status === "downloading"
+            ? "downloadable"
+            : "absent",
+      );
     });
     return () => {
       live = false;
@@ -888,6 +916,7 @@ export function BoardFirstScreens({
           onImportFrom={(site) => {
             onImportFrom(site === "Lichess" ? "lichess" : "chesscom");
           }}
+          thinking={{ online, nano: nanoStatus, cloud: cloudConfigured }}
         />
       </AppShell>
     );
