@@ -1,5 +1,5 @@
-import jadeArt from "../../../assets/brand/rank-jade.webp";
-import crownArt from "../../../assets/brand/rank-crown.webp";
+import jadeArt from "../../../assets/brand/rank-jade.svg";
+import crownArt from "../../../assets/brand/rank-crown.svg";
 import type { Progress } from "../../../domain/progress/types";
 import type { ProfileScreenProps } from "../ProfileScreen";
 

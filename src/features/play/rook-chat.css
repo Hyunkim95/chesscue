@@ -89,7 +89,7 @@
 .rook-toggle::before {
   width: 1.35rem;
   height: 1.85rem;
-  background: url("../../assets/brand/rook.webp") center / contain no-repeat;
+  background: url("../../assets/brand/rook.svg") center / contain no-repeat;
   content: "";
 }
 

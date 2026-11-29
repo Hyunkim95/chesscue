@@ -1,5 +1,5 @@
 import type { ReactNode, Ref } from "react";
-import portrait from "../../assets/brand/rook.webp";
+import portrait from "../../assets/brand/rook.svg";
 import { BusyButton } from "../ui/primitives";
 import "./rook.css";
 

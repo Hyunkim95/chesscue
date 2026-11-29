@@ -1481,6 +1481,13 @@
             render: (ctx, t) => boardToSky(ctx, t),
           },
         };
+        // The app's observatory backdrop: the title's sky without words.
+        assets["observatory-backdrop"] = {
+          duration: 6,
+          alpha: false,
+          note: "Still for src/assets/brand/observatory.webp: export the last frame.",
+          render: (ctx, t) => title(ctx, t, { title: "", line: "", small: "" }),
+        };
         for (const name of ["knight", "rook", "queen", "king"])
           assets[`constellation-${name}`] = {
             duration: 5,

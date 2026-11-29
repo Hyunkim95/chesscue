@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-import bronzeRook from "../../assets/brand/rating-rook.webp";
-import rook from "../../assets/brand/rook.webp";
+import bronzeRook from "../../assets/brand/rank-copper.svg";
+import rook from "../../assets/brand/rook.svg";
 import "./empty-state.css";
 
 export function EmptyState({

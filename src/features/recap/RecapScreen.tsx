@@ -1,5 +1,5 @@
-import crown from "../../assets/brand/rank-crown.webp";
-import jadeKnight from "../../assets/brand/rank-jade.webp";
+import crown from "../../assets/brand/rank-crown.svg";
+import jadeKnight from "../../assets/brand/rank-jade.svg";
 import type { IdeaCard, dayRecap } from "../../domain/progress";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter } from "../../shared/rook/RookCharacter";

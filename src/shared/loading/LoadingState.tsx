@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import rook from "../../assets/brand/rating-rook.webp";
+import rook from "../../assets/brand/rook.svg";
 import { RookBubble, RookSays } from "../rook/RookBubble";
 import { ConstellationLoader } from "./ConstellationLoader";
 import { RookCharacter } from "../rook/RookCharacter";

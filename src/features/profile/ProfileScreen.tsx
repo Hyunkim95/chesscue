@@ -1,8 +1,8 @@
-import amethystArt from "../../assets/brand/rank-amethyst.webp";
-import copperArt from "../../assets/brand/rating-rook.webp";
-import crownArt from "../../assets/brand/rank-crown.webp";
-import jadeArt from "../../assets/brand/rank-jade.webp";
-import sapphireArt from "../../assets/brand/rank-sapphire.webp";
+import amethystArt from "../../assets/brand/rank-amethyst.svg";
+import copperArt from "../../assets/brand/rank-copper.svg";
+import crownArt from "../../assets/brand/rank-crown.svg";
+import jadeArt from "../../assets/brand/rank-jade.svg";
+import sapphireArt from "../../assets/brand/rank-sapphire.svg";
 import type { AchievementId, Progress } from "../../domain/progress/types";
 import type { SavedImportUsernames } from "../../infrastructure/persistence/import-usernames";
 import { Avatar, Pill, Toggle } from "../../shared/ui/primitives";
