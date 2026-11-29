@@ -276,32 +276,34 @@ export function BlindfoldPanel({
               Play move
             </Button>
           </form>
-          <div className="blindfold__actions">
-            <Pill
-              aria-pressed={voice.state.status === "listening"}
-              disabled={!canMove}
-              onClick={() => {
-                stopReading();
-                if (voice.state.status === "listening") voice.stop();
-                else void voice.start();
-              }}
-            >
-              {voice.state.status === "listening" ? "Done speaking" : "Speak"}
-            </Pill>
-            <Pill
-              disabled={peeking}
-              onClick={() => {
-                setPeeks((count) => count + 1);
-                setPeeking(true);
-              }}
-            >
-              {peeking ? "Peeking…" : "Peek 3 s"}
-            </Pill>
-            <span className="blindfold__count">
-              {peeks} {peeks === 1 ? "peek" : "peeks"}
-            </span>
+          <div className="rook-speech-dock">
+            <RookSpeechStatus voice={voice} />
+            <div className="blindfold__actions">
+              <Pill
+                aria-pressed={voice.state.status === "listening"}
+                disabled={!canMove}
+                onClick={() => {
+                  stopReading();
+                  if (voice.state.status === "listening") voice.stop();
+                  else void voice.start();
+                }}
+              >
+                {voice.state.status === "listening" ? "Done speaking" : "Speak"}
+              </Pill>
+              <Pill
+                disabled={peeking}
+                onClick={() => {
+                  setPeeks((count) => count + 1);
+                  setPeeking(true);
+                }}
+              >
+                {peeking ? "Peeking…" : "Peek 3 s"}
+              </Pill>
+              <span className="blindfold__count">
+                {peeks} {peeks === 1 ? "peek" : "peeks"}
+              </span>
+            </div>
           </div>
-          <RookSpeechStatus voice={voice} />
         </>
       )}
     </div>

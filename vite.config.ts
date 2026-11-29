@@ -126,7 +126,7 @@ export default defineConfig(({ mode }) => ({
             navigateFallback: "/index.html",
             navigateFallbackDenylist: [/^\/__\/auth\//],
             globPatterns: [
-              "**/*.{html,js,css,svg,webp,webmanifest,wasm,woff2,txt,md}",
+              "**/*.{html,js,css,svg,ogg,webp,webmanifest,wasm,woff2,txt,md}",
               "models/*.{bin,json}",
             ],
             // The board model's int8 weights are 3.3 MB.

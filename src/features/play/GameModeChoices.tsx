@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { LoadingText } from "../../shared/loading/LoadingState";
+import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import { findUnfinishedTutorGame } from "../../application/play-game/play-game";
 import type { GameRepository } from "../../application/ports/game-repository";
 import type { GameId, TutorGameMode } from "../../domain/game/types";
@@ -26,6 +28,7 @@ export function GameModeChoices({
   // An unrated game with the board covered: say or type each move.
   readonly onBlindfold?: () => void;
 }) {
+  const companion = useRookCompanion();
   const [resumable, setResumable] = useState<readonly TutorGameMode[]>([]);
 
   useEffect(() => {
@@ -68,7 +71,7 @@ export function GameModeChoices({
         <button
           key={mode}
           type="button"
-          className={`game-mode-choice game-mode-choice--${mode}`}
+          className={`game-mode-choice game-mode-choice--${mode}${companion ? " game-mode-choice--companion" : ""}`}
           aria-labelledby={`mode-${mode}`}
           aria-describedby={`mode-${mode}-description`}
           disabled={!ready}
@@ -76,6 +79,7 @@ export function GameModeChoices({
             onOpen(mode);
           }}
         >
+          {mode === "coached" && !companion && <RookCharacter mood="idle" />}
           <strong id={`mode-${mode}`}>
             {mode === "rated" ? "Rated" : "Coached"}
           </strong>

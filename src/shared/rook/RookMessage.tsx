@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from "react";
-import portrait from "../../assets/brand/rook.webp";
 import { BusyButton } from "../ui/primitives";
+import { RookAvatar } from "./RookAvatar";
+import { RookCharacter } from "./RookCharacter";
 import "./rook.css";
 
 const messageTime = new Intl.DateTimeFormat(undefined, {
@@ -53,13 +54,7 @@ export function RookMessage({
     message
   ) : (
     <div className="rook-chat__turn">
-      <img
-        className="rook-chat__avatar"
-        src={portrait}
-        alt=""
-        width="28"
-        height="36"
-      />
+      <RookAvatar className="rook-chat__avatar" />
       {message}
     </div>
   );
@@ -79,12 +74,14 @@ export function RookConversationButton({
   onClick,
   buttonRef,
   unread = false,
+  companion = false,
   label = expanded ? "Hide conversation" : "Discuss position",
 }: {
   expanded: boolean;
   onClick: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
   unread?: boolean;
+  companion?: boolean;
   label?: string;
 }) {
   return (
@@ -97,7 +94,11 @@ export function RookConversationButton({
       aria-expanded={expanded}
       onClick={onClick}
     >
-      <span className="rook-conversation-icon" aria-hidden="true" />
+      {companion ? (
+        <RookCharacter mood={expanded ? "warm" : "idle"} />
+      ) : (
+        <RookAvatar className="rook-conversation-icon" />
+      )}
       {unread && <span className="rook-toggle__dot" aria-hidden="true" />}
     </button>
   );

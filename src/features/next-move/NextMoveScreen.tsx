@@ -25,6 +25,7 @@ import { ChessBoard, type BoardBadge } from "../board/ChessBoard";
 import { pieceSymbols } from "../board/board-pieces";
 import { RookBubble } from "../../shared/rook/RookBubble";
 import { RookCharacter, type RookMood } from "../../shared/rook/RookCharacter";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import { Button, Pill, Sheet } from "../../shared/ui/primitives";
 import { PieceSetup } from "./PieceSetup";
 import "./next-move.css";
@@ -132,6 +133,7 @@ export function NextMoveScreen({
   readonly initialFen?: string;
   readonly initialOrientation?: PlayerColor;
 }) {
+  const companion = useRookCompanion();
   const [root, setRoot] = useState(initialFen);
   const [path, setPath] = useState<readonly Step[]>([]);
   const [cursor, setCursor] = useState(0);
@@ -507,7 +509,7 @@ export function NextMoveScreen({
           )}
         </section>
         <div className="next-move__rook">
-          <RookCharacter mood={mood} />
+          {!companion && <RookCharacter mood={mood} />}
           <RookBubble tone={verdict || searching ? "default" : "muted"}>
             {searching && played?.toFen === fen
               ? "Looking…"

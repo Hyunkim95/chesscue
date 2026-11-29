@@ -19,6 +19,11 @@ import {
   HandsFreeIcon,
   SendIcon,
 } from "../../shared/rook/RookMessage";
+import { RookCompanionPanel } from "../../shared/rook/RookCompanion";
+import {
+  rookQuestion,
+  useRookCompanion,
+} from "../../shared/rook/rook-companion-state";
 import {
   EXPLANATION_LINE_PLIES,
   equalSearchReference,
@@ -372,6 +377,7 @@ export function RookExploration({
   // Review's first hint is the checks, captures and threats scan.
   readonly forcingScanHint?: boolean;
 }) {
+  const companion = useRookCompanion();
   const root: Position = { id: 0, parent: null, fen, move: null, line: [] };
   const [introIndex, setIntroIndex] = useState<number | null>(() =>
     introFrames && introFrames.length > 1 && !prefersReducedMotion() ? 0 : null,
@@ -423,7 +429,7 @@ export function RookExploration({
   const [discussion, setDiscussion] = useState<"waiting" | "open" | "closed">(
     "waiting",
   );
-  const discussionOpen = discussion === "open";
+  const discussionOpen = companion?.open ?? discussion === "open";
   const [turns, setTurns] = useState<
     readonly {
       id: number;
@@ -2211,17 +2217,21 @@ export function RookExploration({
           Show reply
         </button>
       )}
-      <button
-        type="button"
-        className="rook-exploration__chat-toggle"
-        aria-expanded={discussionOpen}
-        aria-label={discussionOpen ? "Hide conversation" : "Show conversation"}
-        onClick={() => {
-          setDiscussion(discussionOpen ? "closed" : "open");
-        }}
-      >
-        {discussionOpen ? "Hide chat" : "Show chat"}
-      </button>
+      {!companion && (
+        <button
+          type="button"
+          className="rook-exploration__chat-toggle"
+          aria-expanded={discussionOpen}
+          aria-label={
+            discussionOpen ? "Hide conversation" : "Show conversation"
+          }
+          onClick={() => {
+            setDiscussion(discussionOpen ? "closed" : "open");
+          }}
+        >
+          {discussionOpen ? "Hide chat" : "Show chat"}
+        </button>
+      )}
     </div>
   );
 
@@ -2835,7 +2845,7 @@ export function RookExploration({
 
   const composer = (
     <form
-      hidden={!isSidePanel && comparisonMove !== undefined}
+      hidden={!companion && !isSidePanel && comparisonMove !== undefined}
       onSubmit={(event) => {
         event.preventDefault();
         submitQuestion(message.trim());
@@ -3111,18 +3121,20 @@ export function RookExploration({
                       )}
                     </button>
                   )}
-                  <RookConversationButton
-                    label={discussionLabel}
-                    expanded={discussionOpen}
-                    onClick={() => {
-                      if (hideConversation) {
-                        setDiscussion("closed");
-                        return;
-                      }
-                      setDiscussion("open");
-                      chatInput.current?.focus({ preventScroll: true });
-                    }}
-                  />
+                  {!companion && (
+                    <RookConversationButton
+                      label={discussionLabel}
+                      expanded={discussionOpen}
+                      onClick={() => {
+                        if (hideConversation) {
+                          setDiscussion("closed");
+                          return;
+                        }
+                        setDiscussion("open");
+                        chatInput.current?.focus({ preventScroll: true });
+                      }}
+                    />
+                  )}
                 </>
               )}
               {!isSidePanel && compareAction}
@@ -3141,7 +3153,7 @@ export function RookExploration({
                   {coaching.status === "checking" && (
                     <>
                       {" "}
-                      · <LoadingText>Rook is checking</LoadingText>
+                      · <LoadingText rook>Rook is checking</LoadingText>
                     </>
                   )}
                 </p>
@@ -3161,38 +3173,71 @@ export function RookExploration({
           data-comparing={isSidePanel && comparisonMove !== undefined}
           aria-label="Discuss with Rook"
         >
-          <div className="rook-exploration__composer-dock rook-board-dock">
-            {!isSidePanel && conversation}
-            {composerControls}
-            {isSidePanel ? (
-              <RookBoardShelf
-                open={discussionOpen}
-                conversation={conversation}
-                actions={chatComparison}
-                composer={composer}
-                inputStatus={
-                  !comparisonMove && <RookSpeechStatus voice={voice} />
-                }
-                guidance={
-                  <>
-                    {comparisonMove && boardFeedback}
-                    {boardCues}
-                    {openingGuidance}
-                    {evaluation}
-                  </>
-                }
-                notes={
-                  <>
-                    {!discussionOpen && previewActions}
-                    {!comparisonMove && boardFeedback}
-                  </>
-                }
-              />
-            ) : (
-              composer
-            )}
-            {!isSidePanel && <RookSpeechStatus voice={voice} />}
-          </div>
+          {companion ? (
+            <>
+              {isSidePanel && (
+                <div className="rook-board-shelf__context">
+                  {boardCues}
+                  {openingGuidance}
+                  {evaluation}
+                  {boardFeedback}
+                  {!discussionOpen && previewActions}
+                </div>
+              )}
+              {introFrame === undefined && (
+                <RookCompanionPanel
+                  mood={coaching.status === "checking" ? "think" : "idle"}
+                  prompt={
+                    turns.at(-1)?.role === "rook"
+                      ? rookQuestion(turns.at(-1)?.text)
+                      : undefined
+                  }
+                  onClose={() => {
+                    voice.cancel();
+                    narration.cancel();
+                    setHandsFree(false);
+                  }}
+                >
+                  {conversation}
+                  {composerControls}
+                  {chatComparison}
+                  <RookSpeechStatus voice={voice} />
+                  {composer}
+                </RookCompanionPanel>
+              )}
+            </>
+          ) : (
+            <div className="rook-exploration__composer-dock rook-board-dock">
+              {!isSidePanel && conversation}
+              {composerControls}
+              {isSidePanel ? (
+                <RookBoardShelf
+                  open={discussionOpen}
+                  conversation={conversation}
+                  actions={chatComparison}
+                  composer={composer}
+                  inputStatus={<RookSpeechStatus voice={voice} />}
+                  guidance={
+                    <>
+                      {comparisonMove && boardFeedback}
+                      {boardCues}
+                      {openingGuidance}
+                      {evaluation}
+                    </>
+                  }
+                  notes={
+                    <>
+                      {!discussionOpen && previewActions}
+                      {!comparisonMove && boardFeedback}
+                    </>
+                  }
+                />
+              ) : (
+                composer
+              )}
+              {!isSidePanel && <RookSpeechStatus voice={voice} />}
+            </div>
+          )}
         </section>
         {isSidePanel && (
           <>

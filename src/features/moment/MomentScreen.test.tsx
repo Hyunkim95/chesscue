@@ -818,6 +818,7 @@ it("discards a voice decision when the player changes the screen while routing",
   ).toBeNull();
 });
 
+const CHECKED = "Gemini Flash · checked against the board";
 const WHY =
   "Nxg5+ attacks your king and your queen on e6 at once, so after you move the king I take the queen.";
 
@@ -838,10 +839,16 @@ it("says why the move works in the writer's checked words online", async () => {
   await waitFor(() => {
     expect(bubble()).toHaveTextContent(WHY);
   });
+  // The cloud's checked words are labelled; Rook's own captions are not.
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
   // The board still shows the point's frame, stepped one at a time.
   expect(
     screen.getByRole("group", { name: "Step through the line" }),
   ).toHaveTextContent("Step 1 of 3");
+  fireEvent.click(screen.getByRole("button", { name: "Next step" }));
+  expect(screen.queryByText(CHECKED)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Previous step" }));
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
 });
 
 it("swaps in a late why while the opening frame is still shown", async () => {
@@ -854,12 +861,14 @@ it("swaps in a late why while the opening frame is still shown", async () => {
   await solveFork();
   fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
   expect(bubble()).toHaveTextContent(/^Nxg5\+ wins a queen/);
+  expect(screen.queryByText(CHECKED)).toBeNull();
   act(() => {
     answer(WHY);
   });
   await waitFor(() => {
     expect(bubble()).toHaveTextContent(WHY);
   });
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
 });
 
 it("keeps the code caption when the why is not written", async () => {
@@ -871,6 +880,7 @@ it("keeps the code caption when the why is not written", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(bubble()).toHaveTextContent(/^Nxg5\+ wins a queen/);
+  expect(screen.queryByText(CHECKED)).toBeNull();
 });
 
 it("never asks for a written why offline", async () => {
@@ -888,7 +898,6 @@ describe("an open question", () => {
     fireEvent.change(input, { target: { value: text } });
     fireEvent.submit(input);
   };
-  const ANSWERABLE = /I can explain a move\. Name it/;
 
   it("is answered by Flash from facts that never name the answer, while solving", async () => {
     const answerOpen = vi.fn(() =>
@@ -924,18 +933,25 @@ describe("an open question", () => {
   it.each([
     ["offline", false, () => Promise.resolve("never shown")],
     ["without an answer", true, () => Promise.resolve(undefined)],
-  ] as const)("keeps Rook's own answer %s", async (_, online, reply) => {
-    const answerOpen = vi.fn(reply);
-    renderFork(() => Promise.resolve({ kind: "unrouted" }), {
-      online,
-      answerOpen,
-    });
-    ask("What's going on here?");
-    await waitFor(() => {
-      expect(bubble()).toHaveTextContent(ANSWERABLE);
-    });
-    if (!online) expect(answerOpen).not.toHaveBeenCalled();
-  });
+  ] as const)(
+    "states when guidance is unavailable %s",
+    async (_, online, reply) => {
+      const answerOpen = vi.fn(reply);
+      renderFork(() => Promise.resolve({ kind: "unrouted" }), {
+        online,
+        answerOpen,
+      });
+      ask("What's going on here?");
+      await waitFor(() => {
+        expect(bubble()).toHaveTextContent(
+          online
+            ? "I couldn’t answer that from the checked board facts."
+            : "I can’t answer an open question about this position offline.",
+        );
+      });
+      if (!online) expect(answerOpen).not.toHaveBeenCalled();
+    },
+  );
 
   it("opens the Why does it work? story once the position is shown", async () => {
     const answerOpen = vi.fn(() => Promise.resolve("never shown"));
@@ -972,7 +988,7 @@ describe("smart routing", () => {
     ask("What's going on here?");
     await waitFor(() => {
       expect(bubble()).toHaveTextContent(
-        "Answering that in words needs internet.",
+        "I can’t answer an open question about this position offline.",
       );
     });
     expect(answerOpen).not.toHaveBeenCalled();

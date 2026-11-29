@@ -161,7 +161,18 @@
 .today-puzzle:active {
   transform: translateY(3px);
   box-shadow: 0 0 0 var(--ui-color-shade);
+  background: var(--ui-color-deep);
   transition-duration: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .today-puzzle {
+    transition: none;
+  }
+
+  .today-puzzle:active {
+    transform: none;
+  }
 }
 
 .today-puzzle:focus-visible {
@@ -207,4 +218,108 @@
   font: 800 13px var(--ui-font-body);
   color: var(--ui-color-brass);
   text-align: center;
+}
+
+.today__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.today--has-rook {
+  padding-block-end: 98px;
+}
+
+.today__rook-trigger {
+  align-self: center;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.today__rook-trigger[aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.today__rook-trigger:focus-visible {
+  outline: 3px solid var(--ui-color-brass);
+  outline-offset: 3px;
+}
+
+@media (max-width: 719px) {
+  .today--has-rook
+    > .board-split__aside
+    > :is(
+      .ui-button--wide:not(.today__position-action),
+      .today__links,
+      .today__rook-note:has(+ .today__position-action)
+    ) {
+    max-inline-size: calc(100% - 60px);
+  }
+
+  .today--has-rook > .board-split__aside > .today__links {
+    gap: 8px;
+  }
+
+  .today__position-action {
+    order: -1;
+  }
+}
+
+.today__rook-note .rook-bubble::before,
+.today__talk-sheet .rook-bubble::before {
+  display: none;
+}
+
+.today__talk-sheet {
+  color: var(--ui-color-ink);
+}
+
+.today__talk-sheet .ui-sheet__title {
+  padding-inline-end: var(--ui-space-target);
+}
+
+.today__talk-close {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: var(--ui-space-gutter);
+  display: grid;
+  place-items: center;
+  width: var(--ui-space-target);
+  height: var(--ui-space-target);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  color: var(--ui-color-muted);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.today__talk-close:hover {
+  color: var(--ui-color-ink);
+}
+
+.today__talk-close:focus-visible {
+  outline: 3px solid var(--ui-color-gold);
+}
+
+@media (min-width: 720px) {
+  .today__talk-close {
+    inset-block-start: 22px;
+    inset-inline-end: 22px;
+  }
+}
+
+.today__talk-controls {
+  display: grid;
+  gap: 12px;
+}
+
+.today__talk-actor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }

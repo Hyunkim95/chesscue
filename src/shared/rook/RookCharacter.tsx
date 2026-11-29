@@ -1,10 +1,8 @@
-import rook from "../../assets/brand/rook.webp";
 import "./rook-character.css";
 
 export type RookMood = "idle" | "think" | "happy" | "hmm" | "warm" | "cool";
 
-// Rook's body. The mood drives the lantern eyes and pose; the words live in
-// RookBubble. Decorative: the bubble carries the meaning.
+// The caller's mood selects the pose. The bubble carries the meaning.
 export function RookCharacter({
   mood,
   size = "md",
@@ -18,9 +16,14 @@ export function RookCharacter({
       data-mood={mood}
       aria-hidden="true"
     >
-      <img src={rook} alt="" />
-      <i className="rook-character__eye rook-character__eye--left" />
-      <i className="rook-character__eye rook-character__eye--right" />
+      <div className="rook-character__actor">
+        <div className="rook-character__pose">
+          <div className="rook-character__eyes">
+            <span className="rook-character__pupil rook-character__pupil--left" />
+            <span className="rook-character__pupil rook-character__pupil--right" />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

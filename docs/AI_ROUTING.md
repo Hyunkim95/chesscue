@@ -45,6 +45,8 @@ Evidence, 29 November 2026 (20 spoken-style lines from 10 KPI positions, Chrome 
 
 ## Open questions: Flash from the board's facts
 
+Position-guidance questions such as “What am I looking for?” go straight to Flash while the player is solving. A follow-up about a move already discussed can use the local board when a specific defender is verified. Nano continues to read bounded requests such as “Can I have a hint?” If Flash is unavailable or the answer fails verification, Rook says he could not answer from the checked position.
+
 Online, an open question ("what's going on here?", "what's the plan?") that no chip or move answers goes to Gemini 3.8 Flash while the player is solving. Code sends a position packet (`domain/analysis/position-packet.ts`): the material, the moment's goal, what Rook threatens (minus any threat on the answer's squares) and the approach, never a move for the player. `validate-why.ts` checks the answer against it. Once solved or shown, the same question opens the "Why does it work?" story instead. Evidence, 28 November 2026 (`research_notes/reasoning-answers/scorecard.md`, 20 positions, two blind graders, round 3): 18/20 true with the real reason, 0 false, 0 giving the answer away. "Why not X?" stays with the board's own storyboard: Flash scored 0/20 there with 8 false, the storyboard 16/20.
 
 ## Use Nano for a single teaching turn
@@ -64,6 +66,10 @@ While solving a Moment, a hint request immediately after a question about a move
 - Firebase Web’s Nano path accepts text and supported inline images and returns text. It does not provide audio input, speech synthesis, or model tool calls on that path. The Rook demo uses browser speech recognition and narration. Sending a transcript to Nano, switching speech recognition online, and sending a transcript to Gemini Cloud are separate routing decisions. [Firebase Web route limits](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started#features_not_yet_supported_for_on-device_inference)
 
 Compare Nano with the same checked evidence and deterministic coaching as a baseline. Record factual correctness, complete explanations within the existing time limit, and unaided performance on new positions. For a Cloud route, use the same measures and verify what the extra context or tools improved. For route verification, use a real Chrome profile and confirm the inference source. A stubbed model checks UI behavior.
+
+## Today practice and navigation
+
+The `today-practice` playbook (v2) reads the same text from chat or browser speech recognition. Clear requests route locally. When a model is needed, the router accepts only a registered intent or no match. The app checks the current game evidence, the offline puzzle pack, and the available destination before opening the screen or board directly. Fork practice prefers verified missed positions, then positions from lines the player played well. A missing action gets a direct reply. Offline model interpretations require confirmation when the action is available. The input is restored when routing reaches its 12-second deadline, and closing the sheet or leaving Today cancels the turn.
 
 ## Position questions in Review
 

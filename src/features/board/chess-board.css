@@ -81,6 +81,23 @@ button.chess-board__square:not(:disabled) {
   pointer-events: none;
 }
 
+button.chess-board__square--target:active:not(:disabled)::before {
+  border-color: var(--ui-color-brass);
+  background: var(--ui-color-canvas);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chess-board__square--target::before {
+    animation: chess-board-target-in var(--ui-motion-screen) ease-out;
+  }
+}
+
+@keyframes chess-board-target-in {
+  from {
+    scale: 0.78;
+  }
+}
+
 .chess-board__square--control-gained {
   box-shadow: inset 0 0 0 2px #23594a;
 }
@@ -375,7 +392,8 @@ button.piece-choice {
 }
 
 .chess-board__square--spot {
-  animation: chess-board-spot 1.4s ease-out;
+  box-shadow: inset 0 0 0 3px var(--ui-color-gold);
+  animation: chess-board-spot 960ms ease-out;
 }
 
 .chess-board__badge {
@@ -418,12 +436,24 @@ button.piece-choice {
 }
 
 @keyframes chess-board-spot {
-  30% {
-    box-shadow: inset 0 0 0 30px
-      color-mix(in srgb, var(--ui-color-gold) 80%, transparent);
+  0% {
+    box-shadow: inset 0 0 0 1px var(--ui-color-gold);
   }
-  100% {
-    box-shadow: inset 0 0 0 0 transparent;
+
+  17% {
+    box-shadow:
+      inset 0 0 0 5px var(--ui-color-gold),
+      inset 0 0 12px color-mix(in srgb, var(--ui-color-gold) 65%, transparent);
+  }
+
+  46% {
+    box-shadow: inset 0 0 0 2px var(--ui-color-gold);
+  }
+
+  64% {
+    box-shadow:
+      inset 0 0 0 4px var(--ui-color-gold),
+      inset 0 0 8px color-mix(in srgb, var(--ui-color-gold) 55%, transparent);
   }
 }
 

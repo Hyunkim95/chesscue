@@ -44,6 +44,12 @@
   filter: drop-shadow(0 0.35rem 0.35rem #0009);
 }
 
+.empty-state__art .rook-character {
+  width: auto;
+  height: 100%;
+  aspect-ratio: 3 / 5;
+}
+
 .empty-state[data-art="race"] .empty-state__art img:first-child {
   transform: translateY(0.2rem);
 }

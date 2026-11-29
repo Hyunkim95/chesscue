@@ -4,18 +4,6 @@
   gap: 12px;
 }
 
-.moment__prompt {
-  margin: 0;
-  font: 600 19px/1.25 var(--ui-font-display);
-}
-
-.moment__prompt small {
-  display: block;
-  margin-top: 2px;
-  font: 500 13px var(--ui-font-body);
-  color: var(--ui-color-muted);
-}
-
 /* Spot the danger: the question is the heading, under who is to move. */
 .moment__prompt--danger small {
   margin: 0 0 2px;
@@ -39,8 +27,8 @@
   flex-basis: 100%;
 }
 
-/* ◀ k / N ▶ under Rook's caption: the line moves on only when the player
-   steps. */
+/* ◀ k / N ▶ under Rook's caption. During a calculation replay it pauses
+   before Rook's reply. */
 .moment__stepper {
   display: flex;
   align-items: center;
@@ -74,10 +62,11 @@
   min-width: 0;
 }
 
-.moment__goal {
+.moment__step .moment__goal {
   display: block;
   overflow: hidden;
-  font: 600 12px var(--ui-font-body);
+  margin: -4px 0 0;
+  font: 700 14px/1.35 var(--ui-font-body);
   color: var(--ui-color-brass);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -153,11 +142,5 @@
   margin: 0;
   font: 900 18px var(--ui-font-body);
   font-variant-numeric: tabular-nums;
-  color: var(--ui-color-brass);
-}
-
-.moment__goal {
-  margin: -4px 0 0;
-  font: 700 14px/1.35 var(--ui-font-body);
   color: var(--ui-color-brass);
 }

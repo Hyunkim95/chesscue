@@ -143,14 +143,6 @@
   text-align: left;
 }
 
-.coach-invitation::before {
-  width: 2rem;
-  height: 2.4rem;
-  flex: 0 0 auto;
-  background: url("../../assets/brand/rook.webp") center / contain no-repeat;
-  content: "";
-}
-
 .coach-invitation.quiet-action {
   border: 0;
   padding-inline: 0;
@@ -309,4 +301,48 @@
   .play-shell--coached .game-layout {
     row-gap: 0.45rem;
   }
+}
+
+.app-shell--focus > .app-shell__body > .play-shell--focus {
+  min-height: 0;
+  padding: 0;
+}
+
+.play-shell--focus .play-board-stage,
+.play-shell--focus .game-panel {
+  grid-column: auto;
+  grid-row: auto;
+}
+
+.play-shell--focus .game-panel {
+  min-height: auto;
+  max-width: none;
+  padding: 0;
+}
+
+.app-shell--focus .play-shell--focus .play-board-stage .play-board {
+  width: 100%;
+  max-width: 44rem;
+}
+
+.play-shell--focus .board-action-row--anchored {
+  margin-block: 0;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.play-shell--focus .board-action-row--anchored .board-hint-button {
+  padding-inline: 14px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-color-deep);
+}
+
+.play-shell--focus .play-coach-hints__status {
+  margin: 0;
+  text-align: start;
+}
+
+.play-shell--focus .opponent-card {
+  justify-content: flex-start;
+  text-align: start;
 }

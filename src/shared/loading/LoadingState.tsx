@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
 
-import rook from "../../assets/brand/rating-rook.webp";
+import loadingPiece from "../../assets/brand/rating-rook.webp";
+import { RookAvatar } from "../rook/RookAvatar";
 import { RookBubble, RookSays } from "../rook/RookBubble";
+import { ConstellationLoader } from "./ConstellationLoader";
 import { RookCharacter } from "../rook/RookCharacter";
+import { useRookCompanion } from "../rook/rook-companion-state";
 import "../ui/ui.css";
 import "./loading-state.css";
 
@@ -46,20 +49,28 @@ export function PositionLoading({
 }: {
   readonly children: ReactNode;
 }) {
+  const companion = useRookCompanion();
+  const placeholder = (
+    <RookBubble tone={companion ? "caption" : "muted"}>
+      <span className="skeleton-bubble">
+        <SkeletonLine width="92%" />
+        <SkeletonLine width="70%" />
+      </span>
+    </RookBubble>
+  );
   return (
     <div className="board-split skeleton-screen" role="status">
       <span className="ui-visually-hidden">{children}</span>
       <BoardSkeleton />
       <div className="board-split__aside" aria-hidden="true">
-        <RookSays>
-          <RookCharacter mood="think" />
-          <RookBubble tone="muted">
-            <span className="skeleton-bubble">
-              <SkeletonLine width="92%" />
-              <SkeletonLine width="70%" />
-            </span>
-          </RookBubble>
-        </RookSays>
+        {companion ? (
+          placeholder
+        ) : (
+          <RookSays>
+            <RookCharacter mood="think" />
+            {placeholder}
+          </RookSays>
+        )}
       </div>
     </div>
   );
@@ -93,7 +104,7 @@ function PageSkeleton() {
   );
 }
 
-export type LoadingShape = "page" | "list" | "board";
+export type LoadingShape = "page" | "list" | "board" | "sky";
 
 // A whole screen or section that is still loading.
 export function LoadingState({
@@ -104,6 +115,14 @@ export function LoadingState({
   readonly shape?: LoadingShape;
 }) {
   if (shape === "board") return <PositionLoading>{children}</PositionLoading>;
+  // The sky's content is constellations, so its wait traces one.
+  if (shape === "sky")
+    return (
+      <div className="skeleton-screen skeleton-screen--sky" role="status">
+        <span className="ui-visually-hidden">{children}</span>
+        <ConstellationLoader size={180} />
+      </div>
+    );
   return (
     <div className={`skeleton-screen skeleton-screen--${shape}`} role="status">
       <span className="ui-visually-hidden">{children}</span>
@@ -112,22 +131,34 @@ export function LoadingState({
   );
 }
 
-// Rook working on a named job, such as checking a reply. Not for page loads.
-export function LoadingMark({ large = false }: { readonly large?: boolean }) {
+// A short wait for a named job. Use Rook when he's doing the work.
+export function LoadingMark({
+  large = false,
+  rook = false,
+}: {
+  readonly large?: boolean;
+  readonly rook?: boolean;
+}) {
   return (
     <span
       className={large ? "loading-mark loading-mark--large" : "loading-mark"}
       aria-hidden="true"
     >
-      <img src={rook} alt="" />
+      {rook ? <RookAvatar /> : <img src={loadingPiece} alt="" />}
     </span>
   );
 }
 
-export function LoadingText({ children }: { readonly children: ReactNode }) {
+export function LoadingText({
+  children,
+  rook = false,
+}: {
+  readonly children: ReactNode;
+  readonly rook?: boolean;
+}) {
   return (
     <span className="loading-text">
-      <LoadingMark />
+      <LoadingMark rook={rook} />
       <span>{children}</span>
     </span>
   );

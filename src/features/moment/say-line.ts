@@ -1,8 +1,14 @@
-import type { Move } from "chess.js";
+import type { Color, Move } from "chess.js";
 
 import type { LineCheck } from "../../application/run-moment/check-line";
 import type { LineSplitter } from "../../application/run-moment/read-line";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
+import { isMateScore } from "../../domain/analysis/classify-experiment";
+import { REVIEW_MOVE_TOLERANCE_CP } from "../../domain/analysis/review-training";
+import {
+  lineStoryboard,
+  type StoryFrame,
+} from "../../domain/analysis/line-storyboard";
 import type { BoardBadge } from "../board/ChessBoard";
 
 // "Say your line" (owner decision, 29 November 2026): what the board and
@@ -66,17 +72,64 @@ export function chooseLine(part: string): string {
 
 export const LINE_HOLDS = "Your line works. You saw every reply.";
 
-// Where the line broke. Rook names his own reply, never the move the player
-// is looking for: a broken first or later move of the player's is only
-// called weaker.
-export function lineBreaks(
+// Replay the player's own prediction up to the first disagreement. Only an
+// opponent move can follow it, so the replay cannot reveal the solution.
+export function brokenLineFrames(
   check: Extract<LineCheck, { kind: "breaks" }>,
-  moves: readonly Pick<Move, "san">[],
-): string {
-  const said = moves[check.ply]?.san ?? "that move";
-  if (check.side === "reply")
-    return `You expected ${said}. I’d play ${check.engineSan} instead.`;
-  return check.ply === 0
-    ? `I don’t think ${said} works here. Try another line.`
-    : `Your line holds until ${said}. Something stronger is there.`;
+  moves: readonly Move[],
+  learner: Color,
+): readonly StoryFrame[] {
+  const mistake = moves[check.ply];
+  if (!mistake) return [];
+  const own = check.side === "own";
+  const uci = own ? check.refutation?.uci : check.engineUci;
+  const [reply] = uci
+    ? lineStoryboard(own ? mistake.after : check.fen, [uci], learner)
+    : [];
+  const frames = moves.slice(0, check.ply + 1).map(
+    (move, index): StoryFrame => ({
+      fen: move.after,
+      moveUci: move.lan,
+      by: move.color === learner ? "learner" : "rook",
+      arrows: [
+        {
+          from: move.from,
+          to: move.to,
+          kind: index === check.ply ? "ghost-missed" : "preview",
+        },
+      ],
+      outlines: [],
+      control: [],
+      caption:
+        index === check.ply
+          ? !reply && own
+            ? `${move.san} is weaker here, and I couldn’t check the reply.`
+            : `Your line breaks at ${move.san}.`
+          : `${move.san}.`,
+    }),
+  );
+  if (!reply) return frames;
+  const missedMate =
+    own &&
+    check.bestCp > 0 &&
+    isMateScore(check.bestCp) &&
+    check.refutation !== undefined &&
+    !(
+      check.refutation.evaluationCpFromSideToMove < 0 &&
+      isMateScore(check.refutation.evaluationCpFromSideToMove)
+    );
+  let caption = reply.caption;
+  if (missedMate) {
+    caption = `After my ${check.refutation.san}, the forced mate is gone.`;
+  } else if (!own) {
+    caption = `Instead, ${caption}`;
+  } else if (
+    check.refutation &&
+    caption === `I answer ${check.refutation.san}.`
+  ) {
+    const after = check.refutation.evaluationCpFromSideToMove;
+    if (check.bestCp + after > REVIEW_MOVE_TOLERANCE_CP)
+      caption = `After my ${check.refutation.san}, your position is weaker.`;
+  }
+  return [...frames, { ...reply, caption }];
 }

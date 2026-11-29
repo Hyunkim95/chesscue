@@ -489,7 +489,7 @@ function HybridCoachNote({
   if (result === null) {
     return (
       <p className="game-review__provenance" role="status">
-        <LoadingText>Rook is preparing feedback…</LoadingText>
+        <LoadingText rook>Rook is preparing feedback…</LoadingText>
       </p>
     );
   }

@@ -173,7 +173,19 @@
   background-image: url("../assets/brand/rating-rook.webp");
 }
 .game-mode-choice--coached::before {
-  background-image: url("../assets/brand/rook.webp");
+  content: none;
+}
+.game-mode-choice--coached.game-mode-choice--companion::before {
+  content: "♖";
+  display: grid;
+  place-items: center;
+  color: var(--cue-pine);
+  font: clamp(2.25rem, 8dvh, 4.25rem) / 1 var(--cue-chess-font);
+}
+.game-mode-choice--coached .rook-character {
+  grid-area: 1 / 1 / span 2;
+  justify-self: center;
+  width: 2.1rem;
 }
 .game-mode-choice--blindfold::before {
   content: "♘";
@@ -221,11 +233,38 @@
   color: var(--cue-gold);
   font-size: 1.6rem;
 }
-.game-mode-choice:hover:enabled,
 .game-mode-choice:focus-visible {
   border-color: var(--cue-gold);
   background: var(--cue-paper-deep);
 }
+.game-mode-choice:active:enabled {
+  border-color: var(--cue-gold);
+  background: color-mix(in srgb, var(--cue-gold) 14%, var(--cue-paper-deep));
+}
+
+@media (hover: hover) {
+  .game-mode-choice:hover:enabled:not(:active) {
+    border-color: var(--cue-gold);
+    background: var(--cue-paper-deep);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .game-mode-choice::after {
+    transition: transform var(--ui-motion-fast) ease-out;
+  }
+
+  .game-mode-choice:enabled:is(:focus-visible, :active)::after {
+    transform: translateX(3px);
+  }
+
+  @media (hover: hover) {
+    .game-mode-choice:hover:enabled::after {
+      transform: translateX(3px);
+    }
+  }
+}
+
 .game-mode-choice:disabled {
   opacity: 0.6;
   cursor: wait;
@@ -1028,6 +1067,12 @@ button {
     margin-block-end: 0.35rem;
   }
 
+  .chesscue-sidebar .game-mode-choice--coached .rook-character {
+    grid-area: auto;
+    width: calc(clamp(3rem, 15dvh, 8rem) * 0.6);
+    margin-block-end: 0.35rem;
+  }
+
   .chesscue-sidebar .game-mode-copy {
     grid-column: 1;
   }
@@ -1188,8 +1233,11 @@ button {
 }
 
 .chesscue-sidebar
+  .play-shell:not(.play-shell--focus)
+  .play-board-stage
+  .play-board,
+.chesscue-sidebar
   :is(
-    .play-board-stage .play-board,
     .study-board > .chess-board,
     .lesson-challenge__board > .chess-board,
     .rook-exploration--compact .game-review__board-stage .review-board

@@ -197,13 +197,13 @@ describe("checking a line with Stockfish", () => {
   });
 
   it("breaks at a reply Stockfish would not play, and names its move", async () => {
-    // After Ne6+ the player expects Kd7; Stockfish plays fxe6.
+    // After Ne6+ the player expects Kb8, and Stockfish plays fxe6.
     const analyze = vi
       .fn()
-      .mockResolvedValue(candidates(["f7e6", -350], ["c7d7", -900]));
+      .mockResolvedValue(candidates(["f7e6", -350], ["c7b8", -900]));
     const result = await checkLine({
       position,
-      line: ["g5e6", "c7d7", "d2h6"],
+      line: ["g5e6", "c7b8", "d2h6"],
       analyze,
       signal,
     });
@@ -222,7 +222,8 @@ describe("checking a line with Stockfish", () => {
   it("breaks at the player's own move when it is not the solution", async () => {
     const analyze = vi
       .fn()
-      .mockResolvedValue(candidates(["g5e6", 362], ["d2e3", 40]));
+      .mockResolvedValueOnce(candidates(["g5e6", 362], ["d2e3", 40]))
+      .mockResolvedValueOnce(candidates(["h6g5", -40]));
     const result = await checkLine({
       position,
       line: ["d2e3", "h6g5", "e3g5"],
@@ -231,7 +232,17 @@ describe("checking a line with Stockfish", () => {
     });
     expect(result).toMatchObject({
       ok: true,
-      value: { kind: "breaks", ply: 0, side: "own", engineSan: "Ne6+" },
+      value: {
+        kind: "breaks",
+        ply: 0,
+        side: "own",
+        engineSan: "Ne6+",
+        refutation: {
+          uci: "h6g5",
+          san: "Qxg5",
+          evaluationCpFromSideToMove: -40,
+        },
+      },
     });
   });
 

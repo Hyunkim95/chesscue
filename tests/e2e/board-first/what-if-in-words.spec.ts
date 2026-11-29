@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openRook } from "./rook-companion";
 
 // A "what if" in the player's own words is played out at once (owner, 28
 // November 2026): no "play it on the board" step, a preview only, never a
@@ -26,6 +27,7 @@ test("a typed what-if while solving plays out at once", async ({
   // Offline once the app is installed: its files are cached and served.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await ask.fill("what if my queen goes to h5");
   await ask.press("Enter");
@@ -109,6 +111,7 @@ test("a spoken what-if in hands-free plays out at once", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: /White to move/ }),
   ).toBeVisible({ timeout: 30_000 });
+  await openRook(page);
   await page.getByRole("button", { name: "Hands-free voice" }).click();
   await expect(page.getByText("Preview · not played")).toBeVisible({
     timeout: 20_000,

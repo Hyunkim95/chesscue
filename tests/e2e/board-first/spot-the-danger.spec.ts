@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
+import { openRook } from "./rook-companion";
 import { Chess } from "chess.js";
 
 import { ANALYSIS_VERSION } from "../../../src/app/analysis-version";
@@ -295,6 +296,7 @@ test("Rook nudges a partial answer and spots a described threat, at 320 px", asy
   await context.setOffline(true);
   await page.goto(`/?ui=board-first#moment/${ID}%3A2`);
   await page.reload();
+  await openRook(page);
   const input = page.getByRole("textbox", { name: "Ask Rook" });
   await expect(input).toHaveAttribute(
     "placeholder",
@@ -385,6 +387,7 @@ test("offline exercise controls teach without crediting a typed answer", async (
   await context.setOffline(true);
   await page.goto(`/?ui=board-first#moment/${ID}%3A2`);
   await page.reload();
+  await openRook(page);
   const input = page.getByRole("textbox", { name: "Ask Rook" });
 
   async function say(words: string) {
@@ -462,6 +465,10 @@ test("online exercise coaching handles a request the local reader could not reso
   });
   await seed(page);
   await page.goto(`/?ui=board-first#moment/${ID}%3A2`);
+  await expect(
+    page.getByRole("heading", { name: /Is something of yours in trouble/ }),
+  ).toBeVisible({ timeout: 30_000 });
+  await openRook(page);
   const input = page.getByRole("textbox", { name: "Ask Rook" });
   await input.fill("Why is that piece in trouble?");
   await input.press("Enter");
@@ -523,6 +530,7 @@ test("the demo PGN reaches an offline Spot the Danger exercise through normal im
 
   await context.setOffline(true);
   expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+  await openRook(page);
   const input = page.getByRole("textbox", { name: "Ask Rook" });
   await input.fill("White's knight is threatening my queen on e6");
   await input.press("Enter");

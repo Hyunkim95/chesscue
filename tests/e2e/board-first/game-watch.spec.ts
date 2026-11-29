@@ -22,13 +22,38 @@ test("an imported game replays to its report, stops at the player's win and open
   await expect(
     page.getByRole("heading", { level: 1, name: /You beat Maya/ }),
   ).toBeVisible({ timeout: 20_000 });
-  await page
-    .getByRole("button", { name: "Move 2: a chance you took" })
-    .click({ timeout: 40_000 });
+  const mark = page.getByRole("button", { name: "Move 2: a chance you took" });
+  await expect(mark).toBeVisible({ timeout: 40_000 });
+  const prompt = "Maya played g4. Is there something here?";
+  const textOpacity = await mark.evaluate((button, prompt) => {
+    if (!(button instanceof HTMLButtonElement))
+      throw new Error("Missing replay marker");
+    return new Promise<string[]>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const caption = document.querySelector(
+          ".game-watch .rook-bubble__text",
+        );
+        if (caption?.textContent !== prompt) return;
+        observer.disconnect();
+        resolve(
+          [caption, ...caption.querySelectorAll("*")].map(
+            (element) => getComputedStyle(element).opacity,
+          ),
+        );
+      });
+      observer.observe(document.body, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      button.click();
+    });
+  }, prompt);
+  expect(textOpacity.every((opacity) => opacity === "1")).toBe(true);
 
   // It stops before the win, without naming it.
   const bubble = page.locator(".rook-bubble__text");
-  await expect(bubble).toHaveText("Maya played g4. Is there something here?");
+  await expect(bubble).toHaveText(prompt);
   await page.screenshot({
     path: test.info().outputPath("stop-320.png"),
     animations: "disabled",
@@ -57,7 +82,7 @@ test("an imported game replays to its report, stops at the player's win and open
   });
   await expect(bubble).toContainText("You found Qh4# in the game too.");
   await page.getByRole("button", { name: "Done ✓" }).click();
-  const sheet = page.getByRole("dialog");
+  const sheet = page.getByRole("dialog", { name: "You spotted it! ✨" });
   await expect(sheet).toContainText("played it in a real game");
   await expect(sheet).toContainText(
     /You found Qh4# against Maya( on \w+)?, and again today\./,

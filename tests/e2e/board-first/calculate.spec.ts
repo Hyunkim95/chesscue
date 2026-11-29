@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openRook } from "./rook-companion";
 import { Chess } from "chess.js";
 
 // "Calculate it" (owner decision, 29 November 2026): a short forcing line
@@ -147,6 +148,7 @@ const square = (page: Page, name: string) =>
 const bubble = (page: Page) => page.locator(".rook-bubble__text");
 
 async function typeLine(page: Page, words: string) {
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await expect(ask).toHaveAttribute("placeholder", "Say or type your line…");
   await ask.fill(words);
@@ -181,9 +183,17 @@ test("Today serves a missed short line as Calculate it, and a first line that ho
       "There's a line here. Give me your moves and his replies before you play.",
     ),
   ).toBeVisible();
+  const calculate = page.getByRole("button", { name: "Calculate it" });
+  const [button, column] = await Promise.all([
+    calculate.boundingBox(),
+    page.locator(".today .board-split__aside").boundingBox(),
+  ]);
+  if (!button || !column)
+    throw new Error("Today's calculation action must be laid out");
+  expect(button.width).toBeCloseTo(column.width);
   await shot(page, "calculate-today.png");
   await context.setOffline(true);
-  await page.getByRole("button", { name: "Calculate it" }).click();
+  await calculate.click();
 
   await expect(
     page.getByRole("heading", { name: /White to move/ }),
@@ -257,21 +267,34 @@ test("a line played out on the board can break; the next line is a retry", async
   await square(page, "Black knight on g8").click();
   await shot(page, "calculate-played-out.png");
   await page.getByRole("button", { name: "Check my line" }).click();
-  await expect(bubble(page)).toHaveText(
-    "Your line holds until Bxg8. Something stronger is there.",
-    { timeout: 30_000 },
-  );
+  const replay = page.getByRole("group", { name: "Step through the line" });
+  await expect(replay).toContainText("1 / 4", { timeout: 30_000 });
+  await expect(square(page, "White bishop on f7")).toBeVisible();
+  await expect(square(page, "Black king on e7")).toBeVisible();
+  await expect(square(page, "White bishop on g8")).toBeVisible();
+  await expect(bubble(page)).toHaveText("Your line breaks at Bxg8.");
+  const retry = page.getByRole("button", { name: "↺ Try another line" });
+  await expect(retry).toHaveCount(0);
+  await shot(page, "calculate-paused.png");
+
+  await replay.getByRole("button", { name: "Show Rook’s reply" }).click();
+  await expect(replay).toContainText("4 / 4");
+  await expect(page.getByText("Rook’s reply", { exact: true })).toBeVisible();
+  await expect(bubble(page)).toContainText("the forced mate is gone");
+  await expect(retry).toBeVisible();
   // Rook never names the answer.
   await expect(page.getByText(/Nd5/)).toHaveCount(0);
   await shot(page, "calculate-breaks.png");
 
   // The next line, spoken.
-  await page.getByRole("button", { name: "↺ Try another line" }).click();
+  await retry.click();
+  await expect(square(page, "White bishop on c4")).toBeVisible();
   await page.evaluate(() => {
     Object.assign(window, {
       heard: ["bishop takes f7 check then king e7 then knight d5 mate"],
     });
   });
+  await openRook(page);
   await page.getByRole("button", { name: "Speak to Rook" }).click();
   await expect(bubble(page)).toHaveText(
     "Is this your line? Bxf7+, Ke7, Nd5#.",
@@ -296,7 +319,42 @@ test("a Spot puzzle takes no line", async ({ page }) => {
       name: /Say your line|Try another line|Check my line/,
     }),
   ).toHaveCount(0);
+  await openRook(page);
   await expect(
     page.getByRole("textbox", { name: "Ask Rook" }),
   ).not.toHaveAttribute("placeholder", "Say or type your line…");
+});
+
+test("a practice request opens Today's position or a matching calculation directly", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(ANALYSIS_TIMEOUT);
+  const gameId = "11111111-2222-4333-8444-0000000000d3";
+  await injectAnalysedGame(page, gameId);
+  await page.goto("/?ui=board-first");
+  await context.setOffline(true);
+  const dialog = page.getByRole("dialog", { name: "Talk to Rook" });
+  const launcher = page.getByRole("button", { name: "Talk to Rook" });
+  const leave = page.getByRole("button", { name: "Leave this position" });
+
+  await launcher.click();
+  const ask = dialog.getByRole("textbox", { name: "Ask Rook" });
+  await ask.fill("I don't know what to practise");
+  await ask.press("Enter");
+  await expect(leave).toBeVisible();
+  await expect(ask).toBeVisible();
+  await leave.click();
+
+  await launcher.click();
+  await page.evaluate(() => {
+    Object.assign(window, { heard: ["I'm so bad at calculating the moves"] });
+  });
+  await dialog.getByRole("button", { name: "Speak to Rook" }).click();
+  await expect(page).toHaveURL(new RegExp(`#moment/${gameId}%3A11$`));
+  await expect(
+    page.getByText("Find the line: your moves and his replies."),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(ask).toBeVisible();
+  await shot(page, "today-talk-calculate.png");
 });

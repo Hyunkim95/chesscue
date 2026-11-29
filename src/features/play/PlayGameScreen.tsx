@@ -53,7 +53,14 @@ import { RookChat } from "./RookChat";
 import { BlindfoldPanel } from "./BlindfoldPanel";
 import type { SpokenMoveReading } from "../../application/blindfold/read-spoken-move";
 import { BusyLabel } from "../../shared/ui/primitives";
-import { RookLauncher } from "./RookLauncher";
+import { playMoveSound } from "../../shared/ui/sound-effects";
+import { RookLauncher } from "../../shared/rook/RookLauncher";
+import { RookBubble } from "../../shared/rook/RookBubble";
+import { RookCompanionPanel } from "../../shared/rook/RookCompanion";
+import {
+  rookQuestion,
+  useRookCompanion,
+} from "../../shared/rook/rook-companion-state";
 import {
   RookConversationButton,
   RookMessage,
@@ -103,6 +110,7 @@ export interface PlayGameScreenProps {
   readonly placementCount?: number | null;
   readonly noteScope?: string;
   readonly compact?: boolean;
+  readonly focusLayout?: boolean;
   // A blindfold game: the board is covered and moves are said or typed.
   readonly blindfold?:
     | {
@@ -139,9 +147,12 @@ export function PlayGameScreen({
   readyToStart = true,
   placementCount = null,
   compact = false,
+  focusLayout = false,
   noteScope = "adaptive-chess-tutor",
   blindfold,
 }: PlayGameScreenProps) {
+  const companion = useRookCompanion();
+  const hasVisibleBoard = !blindfold;
   const [launch] = useState(() => ({ mode, resumeGameId }));
   const [session, setSession] = useState<PlaySession | null>(null);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>("starting");
@@ -383,6 +394,8 @@ export function PlayGameScreen({
       if (searchAbort.current === abort) searchAbort.current = null;
       if (reply.ok) {
         setSession(reply.value);
+        if (hasVisibleBoard && !abort.signal.aborted)
+          playMoveSound(reply.value.record.moves.at(-1)?.san);
         setNotice(statusFor(reply.value));
         return;
       }
@@ -395,6 +408,7 @@ export function PlayGameScreen({
       createPositionId,
       engine,
       focusTheme,
+      hasVisibleBoard,
       now,
       repository,
       targetElo,
@@ -539,6 +553,7 @@ export function PlayGameScreen({
     }
 
     setSession(moved.value);
+    if (hasVisibleBoard) playMoveSound(moved.value.record.moves.at(-1)?.san);
     if (moved.value.state.phase === "cpu-turn") {
       await requestCpu(moved.value);
     } else {
@@ -652,13 +667,15 @@ export function PlayGameScreen({
       : [];
   const showRook =
     currentMode === "coached" && record !== undefined && !blindfold;
+  const preparingCoach =
+    companion !== null && currentMode === "coached" && !record && !blindfold;
   const latestCoachPly = notes.at(-1)?.ply ?? 0;
   const unreadRook =
     !coachNotesOpen &&
     latestCoachPly >
       (readCoachPly?.gameId === record?.id ? (readCoachPly?.ply ?? 0) : 0);
   useEffect(() => {
-    if (compact) return;
+    if (compact || companion) return;
     const panel = rookPanel.current;
     if (!coachNotesOpen || panel === null) return;
     const { top, bottom } = panel.getBoundingClientRect();
@@ -668,7 +685,7 @@ export function PlayGameScreen({
     panel
       .querySelector<HTMLButtonElement>("button")
       ?.focus({ preventScroll: true });
-  }, [coachNotesOpen, compact]);
+  }, [coachNotesOpen, compact, companion]);
   function toggleRook(open: boolean) {
     if (record === undefined) return;
     setCoachNotesOpen(open);
@@ -679,7 +696,7 @@ export function PlayGameScreen({
         latestCoachPly,
       ),
     }));
-    if (!open) {
+    if (!open && !companion) {
       window.requestAnimationFrame(() => {
         rookToggle.current?.focus({ preventScroll: true });
       });
@@ -778,6 +795,27 @@ export function PlayGameScreen({
       <BusyLabel busy={pending === "resign"}>Resign game</BusyLabel>
     </button>
   );
+  const trainingFocus =
+    record?.origin.type === "tutor" ? record.origin.trainingFocus : undefined;
+  const workingFocus =
+    trainingFocus?.replaceAll("-", " ") ?? focusTitle.toLowerCase();
+
+  const gameTitle = blindfold
+    ? "Blindfold game"
+    : currentMode === "rated"
+      ? "Rated game"
+      : currentMode === "coached"
+        ? "Play with Rook"
+        : focusTitle;
+  const focusContext = blindfold
+    ? "Say or type each move"
+    : currentMode === "rated"
+      ? placementCount === null
+        ? "Unassisted"
+        : `Placement game ${String(placementCount + 1)} of ${String(PLACEMENT_GAMES)}`
+      : currentMode === "coached" && record?.coachJoinedAtPly === undefined
+        ? `Working on ${workingFocus}`
+        : undefined;
   const playHeading = (
     <header className="play-header">
       <div>
@@ -790,15 +828,7 @@ export function PlayGameScreen({
                 ? "Coached game · Unrated"
                 : "Focus game"}
         </p>
-        <h1>
-          {blindfold
-            ? "Blindfold game"
-            : currentMode === "rated"
-              ? "Rated game"
-              : currentMode === "coached"
-                ? "Play with Rook"
-                : focusTitle}
-        </h1>
+        <h1>{gameTitle}</h1>
         {currentMode === "rated" && placementCount !== null && (
           <p className="play-focus">
             Placement game {placementCount + 1} of {PLACEMENT_GAMES}
@@ -809,20 +839,19 @@ export function PlayGameScreen({
         ) : currentMode !== "rated" &&
           record?.coachJoinedAtPly === undefined ? (
           <p className="play-focus">
-            {currentMode === "coached"
-              ? `Working on ${focusTitle.toLowerCase()}`
-              : focus}
+            {currentMode === "coached" ? `Working on ${workingFocus}` : focus}
           </p>
         ) : null}
         {!compact && changeMode}
       </div>
     </header>
   );
-  const panelTurn = session
-    ? statusFor(session)
-    : engineStatus === "failed"
+  const panelTurn =
+    engineStatus === "failed"
       ? "Opponent unavailable"
-      : "Preparing your opponent…";
+      : engineStatus === "starting" || session === null
+        ? "Preparing your opponent…"
+        : statusFor(session);
   const turnStatus = (
     <div
       className={compact ? "board-turn" : "turn-status"}
@@ -842,19 +871,16 @@ export function PlayGameScreen({
       {compact && currentMode === "coached" && <span> · Unrated</span>}
     </div>
   );
-  const boardMeta = (
-    <div className="play-board-meta">
-      {turnStatus}
-      <div className="opponent-card" aria-label={"Opponent: " + opponentLabel}>
-        <span>Adaptive CPU</span>
-        <strong>{opponentLabel}</strong>
-      </div>
+  const opponentCard = (
+    <div className="opponent-card" aria-label={"Opponent: " + opponentLabel}>
+      <span>Adaptive CPU</span>
+      <strong>{opponentLabel}</strong>
     </div>
   );
   const hintText =
     visiblePreview &&
     (visiblePreview.status === "checking" ? (
-      <LoadingText>Rook is checking…</LoadingText>
+      <LoadingText rook>Rook is checking…</LoadingText>
     ) : visiblePreview.status === "unavailable" ? (
       "No verified hint for this position. Try again or play your move."
     ) : checkedPreview?.level === "move" ? (
@@ -868,9 +894,20 @@ export function PlayGameScreen({
     ) : (
       coachHint?.text
     ));
+  const boardBalance = session && (
+    <BoardBalance
+      fen={session.state.fen}
+      captures={session.state.captures}
+      position={
+        currentMode === "coached" && assessPosition !== null
+          ? { assess: assessPosition, onDemand: true, available: active }
+          : undefined
+      }
+    />
+  );
   const boardFeedback = (
     <>
-      {compact && notice !== panelTurn && (
+      {(compact || focusLayout) && notice !== panelTurn && (
         <p className="play-coach-hints__status" role="status">
           {notice}
         </p>
@@ -914,47 +951,212 @@ export function PlayGameScreen({
           </button>
         </div>
       )}
-      {session !== null ? (
-        <BoardBalance
-          fen={session.state.fen}
-          captures={session.state.captures}
-          position={
-            currentMode === "coached" && assessPosition !== null
-              ? {
-                  assess: assessPosition,
-                  onDemand: true,
-                  available: active,
-                }
-              : undefined
-          }
-        />
-      ) : null}
-      {compact && hintText && (
-        <div
-          className="rook-board-message play-coach-hints__cue"
-          role="status"
-          aria-label="Rook hint"
-        >
-          <RookMessage>
-            <p>{hintText}</p>
-          </RookMessage>
+      {!focusLayout && boardBalance}
+      {focusLayout && hintText ? (
+        <div role="status" aria-label="Rook hint">
+          <RookBubble tone="caption">{hintText}</RookBubble>
         </div>
+      ) : (
+        compact &&
+        hintText && (
+          <div
+            className="rook-board-message play-coach-hints__cue"
+            role="status"
+            aria-label="Rook hint"
+          >
+            <RookMessage>
+              <p>{hintText}</p>
+            </RookMessage>
+          </div>
+        )
       )}
     </>
   );
-  return (
-    <main
-      className={
-        currentMode === "coached"
-          ? "play-shell play-shell--coached"
-          : "play-shell"
-      }
+  const boardControls = !blindfold &&
+    ((!focusLayout && compact) || (previewKey && analyzeCoachMove)) && (
+      <div className={compact || focusLayout ? undefined : "play-coach-hints"}>
+        <div
+          className="board-action-row board-action-row--anchored"
+          aria-label={showRook ? "Rook hints" : "Board controls"}
+          role="group"
+        >
+          {previewKey && analyzeCoachMove && (
+            <>
+              <HintButton
+                level={
+                  checkedPreview?.level === "move"
+                    ? 2
+                    : (checkedPreview?.level ?? 0)
+                }
+                busy={
+                  visiblePreview?.status === "checking" &&
+                  visiblePreview.level !== "move"
+                }
+                disabled={visiblePreview?.status === "checking"}
+                onClick={() => {
+                  void showCoachPreview(checkedPreview?.level === 1 ? 2 : 1);
+                }}
+              />
+              <NextMovePill
+                busy={
+                  visiblePreview?.status === "checking" &&
+                  visiblePreview.level === "move"
+                }
+                disabled={
+                  visiblePreview?.status === "checking" ||
+                  checkedPreview?.level === "move"
+                }
+                onClick={() => {
+                  void showCoachPreview("move");
+                }}
+              />
+            </>
+          )}
+          {compact && showRook && !companion && (
+            <RookConversationButton
+              companion
+              buttonRef={rookToggle}
+              expanded={coachNotesOpen}
+              unread={unreadRook}
+              onClick={() => {
+                toggleRook(!coachNotesOpen);
+                if (!coachNotesOpen)
+                  rookPanel.current
+                    ?.querySelector("input")
+                    ?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          {compact && !focusLayout && turnStatus}
+        </div>
+        {!compact && !focusLayout && hintText && (
+          <p
+            className="play-coach-hints__status"
+            role="status"
+            aria-label="Rook hint"
+          >
+            {hintText}
+          </p>
+        )}
+      </div>
+    );
+  const coachChat = (showRook || preparingCoach) && (
+    <RookCompanionPanel
+      unread={unreadRook}
+      mood={unreadRook ? "warm" : "idle"}
+      prompt={rookQuestion(notes.at(-1)?.title)}
+      onOpen={() => {
+        toggleRook(true);
+      }}
+      onClose={() => {
+        toggleRook(false);
+      }}
     >
-      {!compact && playHeading}
+      {showRook ? (
+        <section
+          ref={rookPanel}
+          id="active-rook-chat"
+          className={
+            companion
+              ? "rook-chat rook-chat--companion"
+              : compact
+                ? "rook-chat rook-board-dock"
+                : "rook-chat"
+          }
+          aria-label="Rook chat"
+          hidden={!companion && !compact && !coachNotesOpen}
+        >
+          {(companion !== null || compact || coachNotesOpen) && (
+            <RookChat
+              key={record.id}
+              game={record}
+              moments={notes}
+              scope={noteScope}
+              inline={compact && !companion}
+              embedded={companion !== null}
+              boardFeedback={compact && !companion ? boardFeedback : undefined}
+              conversationOpen={companion?.open ?? coachNotesOpen}
+              onConversationOpen={() => {
+                toggleRook(true);
+              }}
+              observations={coachNotesEnabled}
+              onObservations={(enabled) => {
+                coachNotesPreference.current = enabled;
+                setCoachNotesEnabled(enabled);
+                try {
+                  localStorage.setItem(
+                    "chesscue-coach-notes",
+                    enabled ? "on" : "off",
+                  );
+                } catch {
+                  /* The current game can still use the setting. */
+                }
+              }}
+              onClose={() => {
+                toggleRook(false);
+              }}
+            />
+          )}
+        </section>
+      ) : (
+        <LoadingText>Opening your coached game…</LoadingText>
+      )}
+    </RookCompanionPanel>
+  );
+  const PlaySurface = focusLayout ? "div" : "main";
+  const shellClass = [
+    "play-shell",
+    currentMode === "coached" && "play-shell--coached",
+    focusLayout && "play-shell--focus",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
-      <section className="game-layout" aria-label="Chess game">
-        <div className="play-board-stage" ref={boardStage}>
-          {!compact && boardMeta}
+  return (
+    <PlaySurface className={shellClass}>
+      {!compact && !focusLayout && playHeading}
+
+      <section
+        className={focusLayout ? "board-split" : "game-layout"}
+        aria-label="Chess game"
+      >
+        <div
+          className={
+            focusLayout
+              ? "play-board-stage board-split__main"
+              : "play-board-stage"
+          }
+          ref={boardStage}
+        >
+          {focusLayout ? (
+            <>
+              <h1 className="board-focus-heading">
+                {blindfold ? (
+                  gameTitle
+                ) : (
+                  <>
+                    <span role="status" aria-live="polite">
+                      {panelTurn}
+                    </span>
+                    <small>
+                      {gameTitle}
+                      {currentMode === "coached" ? " · Unrated" : ""}
+                    </small>
+                  </>
+                )}
+              </h1>
+              {focusContext && (
+                <p className="board-focus-caption">{focusContext}</p>
+              )}
+            </>
+          ) : (
+            !compact && (
+              <div className="play-board-meta">
+                {turnStatus}
+                {opponentCard}
+              </div>
+            )
+          )}
           {blindfold && session ? (
             <BlindfoldPanel
               fen={session.state.fen}
@@ -1007,122 +1209,28 @@ export function PlayGameScreen({
               }}
             />
           )}
-          {!compact && !blindfold && boardFeedback}
-          {!blindfold && (compact || (previewKey && analyzeCoachMove)) && (
-            <div className={compact ? undefined : "play-coach-hints"}>
-              <div
-                className="board-action-row board-action-row--anchored"
-                aria-label={showRook ? "Rook hints" : "Board controls"}
-                role="group"
-              >
-                {previewKey && analyzeCoachMove && (
-                  <>
-                    <HintButton
-                      level={
-                        checkedPreview?.level === "move"
-                          ? 2
-                          : (checkedPreview?.level ?? 0)
-                      }
-                      busy={
-                        visiblePreview?.status === "checking" &&
-                        visiblePreview.level !== "move"
-                      }
-                      disabled={visiblePreview?.status === "checking"}
-                      onClick={() => {
-                        void showCoachPreview(
-                          checkedPreview?.level === 1 ? 2 : 1,
-                        );
-                      }}
-                    />
-                    <NextMovePill
-                      busy={
-                        visiblePreview?.status === "checking" &&
-                        visiblePreview.level === "move"
-                      }
-                      disabled={
-                        visiblePreview?.status === "checking" ||
-                        checkedPreview?.level === "move"
-                      }
-                      onClick={() => {
-                        void showCoachPreview("move");
-                      }}
-                    />
-                  </>
-                )}
-                {compact && showRook && (
-                  <RookConversationButton
-                    buttonRef={rookToggle}
-                    expanded={coachNotesOpen}
-                    unread={unreadRook}
-                    onClick={() => {
-                      toggleRook(!coachNotesOpen);
-                      if (!coachNotesOpen)
-                        rookPanel.current
-                          ?.querySelector("input")
-                          ?.focus({ preventScroll: true });
-                    }}
-                  />
-                )}
-                {compact && turnStatus}
-              </div>
-              {!compact && hintText && (
-                <p
-                  className="play-coach-hints__status"
-                  role="status"
-                  aria-label="Rook hint"
-                >
-                  {hintText}
-                </p>
-              )}
-            </div>
-          )}
+          {!focusLayout && !compact && !blindfold && boardFeedback}
+          {!focusLayout && boardControls}
         </div>
 
-        {showRook ? (
-          <section
-            ref={rookPanel}
-            id="active-rook-chat"
-            className={compact ? "rook-chat rook-board-dock" : "rook-chat"}
-            aria-label="Rook chat"
-            hidden={!compact && !coachNotesOpen}
-          >
-            {(compact || coachNotesOpen) && (
-              <RookChat
-                key={record.id}
-                game={record}
-                moments={notes}
-                scope={noteScope}
-                inline={compact}
-                boardFeedback={compact ? boardFeedback : undefined}
-                conversationOpen={coachNotesOpen}
-                onConversationOpen={() => {
-                  toggleRook(true);
-                }}
-                observations={coachNotesEnabled}
-                onObservations={(enabled) => {
-                  coachNotesPreference.current = enabled;
-                  setCoachNotesEnabled(enabled);
-                  try {
-                    localStorage.setItem(
-                      "chesscue-coach-notes",
-                      enabled ? "on" : "off",
-                    );
-                  } catch {
-                    /* The current game can still use the setting. */
-                  }
-                }}
-                onClose={() => {
-                  toggleRook(false);
-                }}
-              />
-            )}
-          </section>
-        ) : null}
+        {!focusLayout && coachChat}
         <aside
-          className="game-panel"
+          className={
+            focusLayout ? "game-panel board-split__aside" : "game-panel"
+          }
           aria-label="Game controls and move history"
         >
-          {compact && !showRook && !blindfold && boardFeedback}
+          {focusLayout ? (
+            <>
+              {!blindfold && boardFeedback}
+              {boardControls}
+              {!blindfold && boardBalance}
+              {coachChat}
+              {!compact && !blindfold && opponentCard}
+            </>
+          ) : (
+            compact && (!showRook || companion) && !blindfold && boardFeedback
+          )}
           {!compact && !blindfold && (
             <>
               {coachInvitation}
@@ -1161,7 +1269,7 @@ export function PlayGameScreen({
           {compact && (
             <details className="board-reference play-details">
               <summary>Game details</summary>
-              {playHeading}
+              {!focusLayout && playHeading}
               <p className="play-focus">Opponent · {opponentLabel}</p>
               {changeMode}
               {coachInvitation}
@@ -1173,8 +1281,9 @@ export function PlayGameScreen({
           )}
         </aside>
       </section>
-      {showRook && !compact && (
+      {showRook && !compact && !companion && (
         <RookLauncher
+          mascot
           buttonRef={rookToggle}
           open={coachNotesOpen}
           unread={unreadRook}
@@ -1188,7 +1297,7 @@ export function PlayGameScreen({
           }}
         />
       )}
-    </main>
+    </PlaySurface>
   );
 }
 

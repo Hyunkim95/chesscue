@@ -33,6 +33,11 @@ import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
 import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { RookCompanionPanel } from "../../shared/rook/RookCompanion";
+import {
+  rookQuestion,
+  useRookCompanion,
+} from "../../shared/rook/rook-companion-state";
 import { Button, Pill, StatRow, StatTile } from "../../shared/ui/primitives";
 import { ChessBoard } from "../board/ChessBoard";
 import "./game-watch.css";
@@ -106,6 +111,7 @@ export function GameWatchScreen({
   // Opens the next-move tool on the position shown.
   readonly onAnalyze?: (fen: string, ply: number) => void;
 }) {
+  const companion = useRookCompanion();
   const replay = useMemo(() => buildGameReplay(game), [game]);
   const total = game.moves.length;
   const found = useMemo(
@@ -605,7 +611,7 @@ export function GameWatchScreen({
           </h2>
           {markers.kind === "checking" ? (
             <p role="status">
-              <LoadingText>Rook is still checking this game</LoadingText>
+              <LoadingText rook>Rook is still checking this game</LoadingText>
             </p>
           ) : found.length === 0 ? (
             <p className="game-watch__quiet">
@@ -651,6 +657,7 @@ export function GameWatchScreen({
     );
 
   const stopped = playback.kind === "stopped" ? playback.marker : undefined;
+  const rookMood = stopped ? (stopped.kind === "win" ? "warm" : "hmm") : "idle";
   const played = game.moves.find((move) => move.ply === ply);
   const evaluation =
     evaluations.kind === "ready" ? evaluations.evaluations[ply] : undefined;
@@ -722,9 +729,7 @@ export function GameWatchScreen({
           <span>{variation ? "Preview · not played" : counts}</span>
         </div>
         <RookSays>
-          <RookCharacter
-            mood={stopped ? (stopped.kind === "win" ? "warm" : "hmm") : "idle"}
-          />
+          {!companion && <RookCharacter mood={rookMood} />}
           <RookBubble
             understood={readingQuestion ? undefined : discussion?.understood}
           >
@@ -798,12 +803,18 @@ export function GameWatchScreen({
                 )}
               </div>
             )}
-            <ReplayAsk
-              key={`${String(ply)}:${position.fen}`}
-              onQuestion={(text, source) => {
-                void askQuestion(text, source);
-              }}
-            />
+            <RookCompanionPanel
+              mood={rookMood}
+              prompt={rookQuestion(position.answer ?? caption)}
+              keepMounted={false}
+            >
+              <ReplayAsk
+                key={`${String(ply)}:${position.fen}`}
+                onQuestion={(text, source) => {
+                  void askQuestion(text, source);
+                }}
+              />
+            </RookCompanionPanel>
           </>
         )}
         {stopped ? (
@@ -896,7 +907,8 @@ function ReplayAsk({
   });
   const listening = voice.state.status === "listening";
   return (
-    <>
+    <div className="rook-speech-dock">
+      <RookSpeechStatus voice={voice} />
       <AskBar
         mode="offline"
         placeholder="Ask about this position…"
@@ -910,8 +922,7 @@ function ReplayAsk({
         }}
         listening={listening}
       />
-      <RookSpeechStatus voice={voice} />
-    </>
+    </div>
   );
 }
 

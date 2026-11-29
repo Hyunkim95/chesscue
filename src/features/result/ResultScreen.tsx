@@ -6,6 +6,7 @@ import type { GoodMove } from "../../domain/curriculum/good-moves";
 import { ranks } from "../../domain/game/rank-path";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import { Button, Pill } from "../../shared/ui/primitives";
 import { ChessBoard } from "../board/ChessBoard";
 import { departureBadges } from "../board/departure-badges";
@@ -93,6 +94,7 @@ export function ResultScreen({
   readonly onPlayAgain: () => void;
   readonly onRetryRating: () => void;
 }) {
+  const companion = useRookCompanion();
   const found = moments.kind === "found" ? moments.count : 0;
   const good = moments.kind === "found" ? goodMoves : [];
   const detail = headlineDetail(rating);
@@ -189,7 +191,9 @@ export function ResultScreen({
       {frame && step !== undefined ? (
         <>
           <RookSays>
-            <RookCharacter mood={story?.kind === "good" ? "happy" : "warm"} />
+            {!companion && (
+              <RookCharacter mood={story?.kind === "good" ? "happy" : "warm"} />
+            )}
             <RookBubble>{frame.caption}</RookBubble>
           </RookSays>
           <div className="result__steps">
@@ -248,15 +252,17 @@ export function ResultScreen({
         </>
       ) : (
         <RookSays>
-          <RookCharacter
-            mood={
-              moments.kind === "reading"
-                ? "think"
-                : moments.kind === "failed"
-                  ? "hmm"
-                  : "happy"
-            }
-          />
+          {!companion && (
+            <RookCharacter
+              mood={
+                moments.kind === "reading"
+                  ? "think"
+                  : moments.kind === "failed"
+                    ? "hmm"
+                    : "happy"
+              }
+            />
+          )}
           {found > 0 ? (
             // A caption about Rook rather than his line: he speaks in the first
             // person (design §6), so this sits beside him without a bubble.

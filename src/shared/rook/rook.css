@@ -34,7 +34,7 @@
 
 .rook-chat__avatar {
   width: 1.75rem;
-  height: 2.25rem;
+  height: 1.75rem;
   object-fit: contain;
 }
 
@@ -221,28 +221,36 @@ button.rook-send-icon {
 }
 
 .rook-conversation-icon {
-  position: relative;
-  display: inline-block;
-  width: 1rem;
-  height: 1rem;
+  width: 1.55rem;
+  height: 1.55rem;
+  object-fit: contain;
 }
 
-.rook-conversation-icon::before,
-.rook-conversation-icon::after {
-  position: absolute;
-  content: "";
+.rook-conversation-button .rook-character {
+  width: 22px;
 }
 
-.rook-conversation-icon::before {
-  inset: 0.15rem 0.03rem 0.26rem;
-  border: 2px solid currentColor;
-  border-radius: 0.2rem;
+.rook-conversation-button.board-action--quiet[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--ui-color-jade) 65%, transparent);
+  background: var(--ui-color-deep);
 }
 
-.rook-conversation-icon::after {
-  inset: 0.62rem 0.52rem 0.08rem 0.22rem;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 0, 0 100%);
+.rook-conversation-button.board-action--quiet:active:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--ui-color-jade) 18%,
+    var(--ui-color-deep)
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rook-conversation-icon {
+    transition: scale var(--ui-motion-fast) ease-out;
+  }
+
+  .rook-conversation-button:active:not(:disabled) .rook-conversation-icon {
+    scale: 0.9;
+  }
 }
 
 .rook-board-message .rook-chat__turn {
@@ -272,6 +280,21 @@ button.rook-send-icon {
   font-size: 1rem;
 }
 
+/* Keep the status and the mic together when a narrow panel scrolls. */
+.rook-speech-dock {
+  display: grid;
+  gap: 8px;
+}
+
+@media (max-width: 959px) {
+  .rook-speech-dock:has(> .rook-speech-status) {
+    position: sticky;
+    z-index: 3;
+    bottom: 0;
+    background: var(--ui-color-canvas);
+  }
+}
+
 .rook-speech-status {
   display: flex;
   flex-wrap: wrap;
@@ -289,6 +312,56 @@ button.rook-send-icon {
   flex-basis: 100%;
   color: var(--cue-muted);
   font-size: inherit;
+}
+
+.rook-speech-status__readout {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.rook-speech-status__listening {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-color-jade);
+  font-weight: 750;
+}
+
+.rook-speech-status__level {
+  display: inline-flex;
+  align-items: end;
+  gap: 2px;
+  height: 14px;
+}
+
+.rook-speech-status__level i {
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ui-color-line);
+}
+
+.rook-speech-status__level i:nth-child(2) {
+  height: 6px;
+}
+.rook-speech-status__level i:nth-child(3) {
+  height: 8px;
+}
+.rook-speech-status__level i:nth-child(4) {
+  height: 11px;
+}
+.rook-speech-status__level i:nth-child(5) {
+  height: 14px;
+}
+
+.rook-speech-status__level i[data-active="true"] {
+  background: var(--ui-color-jade);
+}
+
+.rook-speech-status__transcript {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--ui-color-ink);
 }
 
 .rook-speech-status > :is(button, a),

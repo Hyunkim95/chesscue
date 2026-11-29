@@ -7,7 +7,14 @@ import {
   LoadingState,
   PositionLoading,
 } from "../../shared/loading/LoadingState";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   explainWhy,
@@ -18,10 +25,19 @@ import { momentRecord } from "../../application/run-moment/moment-record";
 import { pickHint } from "../../application/route-question/pick-hint";
 import { readDanger } from "../../application/route-question/read-danger";
 import { routeNanoFirst } from "../../application/route-question/route-nano-first";
+import { routePractice } from "../../application/route-question/route-practice";
 import { routeQuestion } from "../../application/route-question/route-question";
+import {
+  todayPracticePlaybook,
+  type PracticeGoal,
+} from "../../domain/session/practice-goal";
 import type { QuestionRouter } from "../../application/route-question/question-router";
 import type { LineSplitPort } from "../../application/run-moment/read-line";
 import type { WhyInput } from "../../domain/analysis/why-packet";
+import {
+  lineStoryboard,
+  tacticFrame,
+} from "../../domain/analysis/line-storyboard";
 import type { ObservedMove } from "../../domain/curriculum/game-drill";
 import {
   followUpPackSchema,
@@ -48,12 +64,22 @@ import {
   MomentScreen,
   type MomentSpec,
 } from "../../features/moment/MomentScreen";
-import { ProfileScreen } from "../../features/profile/ProfileScreen";
+import {
+  ProfileScreen,
+  type NanoStatus,
+} from "../../features/profile/ProfileScreen";
 import { rankArt } from "../../features/progression/rank-art";
 import { RecapScreen } from "../../features/recap/RecapScreen";
+import { recapRookLine } from "../../features/recap/recap-line";
 import { SkyScreen } from "../../features/sky/SkyScreen";
-import { TodayScreen, type TodayState } from "../../features/today/TodayScreen";
+import {
+  TodayRookConversation,
+  TodayScreen,
+  type TodayState,
+  type TodayTalk,
+} from "../../features/today/TodayScreen";
 import { detectOnDeviceCapability } from "../../infrastructure/ai/on-device-capability";
+import { loadFirebaseClientConfig } from "../../infrastructure/config/firebase-environment";
 import { StockfishAnalysisEngine } from "../../infrastructure/engine/stockfish-analysis-engine";
 import type { PlayerHistory } from "../../infrastructure/persistence/player-history";
 import { AppShell } from "../../shared/navigation/AppShell";
@@ -63,6 +89,7 @@ import {
 } from "../../shared/navigation/history-entry";
 import type { TabId } from "../../shared/navigation/TabBar";
 import { NetworkPill } from "../../shared/rook/NetworkPill";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import {
   Avatar,
   Pill,
@@ -88,6 +115,10 @@ import { forgetSavedGeminiKey } from "../../infrastructure/persistence/gemini-ke
 import { serialEngine } from "./serial-engine";
 
 const engine = serialEngine(new StockfishAnalysisEngine());
+// Whether this build reaches Gemini through Firebase AI Logic at all, read
+// from configuration so Firebase stays out of the first load (SLO-014).
+const firebaseConfig = loadFirebaseClientConfig();
+const cloudConfigured = firebaseConfig.ok && firebaseConfig.value !== null;
 const pack = followUpPackSchema.parse(puzzlePack);
 const stages: readonly CurriculumStage[] = curriculum.stages.map((stage) => ({
   stageId: stage.id,
@@ -268,6 +299,35 @@ function puzzlePrompt(id: string): string {
     : "Is there something here?";
 }
 
+type TeachingTactic = NonNullable<ReturnType<typeof tacticFrame>>["kind"];
+
+function opensWithTactic(
+  fen: string,
+  firstMove: string | undefined,
+  motif: TeachingTactic,
+): boolean {
+  const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+  return (
+    firstMove !== undefined && tacticFrame(fen, firstMove, turn)?.kind === motif
+  );
+}
+
+function practisesTactic(position: MomentSpec, motif: TeachingTactic): boolean {
+  if (position.danger || position.goal.kind !== "material") return false;
+  if (opensWithTactic(position.fen, position.bestUci, motif)) return true;
+  if (!position.calculate) return false;
+  return lineStoryboard(position.fen, position.solutionLine.slice(0, 5)).some(
+    (step, index, steps) => {
+      const previous = steps[index - 1];
+      return (
+        step.by === "learner" &&
+        previous !== undefined &&
+        opensWithTactic(previous.fen, step.moveUci, motif)
+      );
+    },
+  );
+}
+
 function momentPath(id: string): string {
   return `#moment/${encodeURIComponent(id)}`;
 }
@@ -344,6 +404,7 @@ export function BoardFirstScreens({
   readonly onImport: () => void;
   readonly onImportFrom: (site: GameSite) => void;
 }) {
+  const companion = useRookCompanion();
   const online = useOnline();
   // A key saved by the earlier build is no longer used; remove it.
   useEffect(() => {
@@ -368,6 +429,26 @@ export function BoardFirstScreens({
     let live = true;
     void detectOnDeviceCapability().then((capability) => {
       if (live) setNanoReady(capability.status === "available");
+    });
+    return () => {
+      live = false;
+    };
+  }, [view]);
+
+  // Profile's "How Rook thinks": whether Nano is in this browser.
+  const [nanoStatus, setNanoStatus] = useState<NanoStatus>("checking");
+  useEffect(() => {
+    if (view !== "profile") return;
+    let live = true;
+    void detectOnDeviceCapability().then(({ status }) => {
+      if (!live) return;
+      setNanoStatus(
+        status === "available"
+          ? "ready"
+          : status === "downloadable" || status === "downloading"
+            ? "downloadable"
+            : "absent",
+      );
     });
     return () => {
       live = false;
@@ -444,6 +525,210 @@ export function BoardFirstScreens({
         : undefined,
     [pick, view],
   );
+  // Talking to Rook on Today: what the player wants to work on.
+  const [talk, setTalk] = useState<{
+    readonly line?: { readonly text: string; readonly understood?: string };
+    readonly confirm?: {
+      readonly goal: PracticeGoal;
+      readonly label: string;
+      readonly understood: string;
+    };
+  }>({});
+  const [talking, setTalking] = useState(false);
+  const practiceRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(
+    () => () => {
+      practiceRequest.current?.abort();
+    },
+    [view],
+  );
+  // Navigation questions belong to the surface where the player asks them.
+  const [talkView, setTalkView] = useState(view);
+  if (talkView !== view) {
+    setTalkView(view);
+    setTalk({});
+  }
+
+  // A checked position from the player's own games they have not practised.
+  function findMoment(
+    fits: (spec: MomentSpec) => boolean,
+    outcome: ObservedMove["outcome"] = "retry",
+  ) {
+    const tried = new Set(
+      (attempts ?? []).flatMap(({ source }) =>
+        source.kind === "game"
+          ? [`${source.gameId}:${String(source.ply)}`]
+          : [],
+      ),
+    );
+    for (const observed of games) {
+      if (observed.outcome !== outcome || tried.has(gameMomentId(observed)))
+        continue;
+      const spec = momentFromGame(observed, units);
+      if (spec && fits(spec)) return spec;
+    }
+    return undefined;
+  }
+
+  function navigateTab(tab: TabId) {
+    if (tab === "play") onPlay();
+    else if (tab === "games") onGames();
+    else navigate(tab);
+  }
+
+  type PracticeAction =
+    | { readonly kind: "open"; readonly position: MomentSpec }
+    | { readonly kind: "navigate"; readonly run: () => void };
+
+  function availablePracticeAction(
+    goal: PracticeGoal,
+  ): PracticeAction | undefined {
+    const { action } = todayPracticePlaybook.actions[goal];
+    switch (action.kind) {
+      case "open-today": {
+        const position = todayPosition();
+        return position && { kind: "open", position };
+      }
+      case "open-game-position": {
+        const position = findMoment((spec) =>
+          action.exercise === "calculate"
+            ? spec.calculate === true
+            : spec.danger !== undefined,
+        );
+        return position && { kind: "open", position };
+      }
+      case "open-tactic": {
+        const matches = (spec: MomentSpec) =>
+          practisesTactic(spec, action.motif);
+        const game = findMoment(matches) ?? findMoment(matches, "matched");
+        if (game) return { kind: "open", position: game };
+        const [puzzle] = recommendedPuzzles({
+          puzzles: pack.puzzles.filter(
+            ({ unitId, fen, solution }) =>
+              unitId === action.unitId &&
+              puzzleGoal(fen, solution).kind === "material" &&
+              opensWithTactic(fen, solution[0], action.motif),
+          ),
+          attempts: attempts ?? [],
+          stars: progress.stars,
+          count: 1,
+        });
+        const position =
+          puzzle && momentFromPuzzle(puzzle, units, PUZZLE_LABEL);
+        return position && { kind: "open", position };
+      }
+      case "navigate":
+        return {
+          kind: "navigate",
+          run: () => {
+            const { destination } = action;
+            if (destination === "profile") navigate("profile");
+            else if (destination === "import") onImport();
+            else navigateTab(destination);
+          },
+        };
+    }
+  }
+
+  function sayUnavailable(goal: PracticeGoal, understood: string) {
+    const action = todayPracticePlaybook.actions[goal];
+    setTalk({
+      line: {
+        text:
+          "unavailable" in action
+            ? action.unavailable
+            : "That action isn't available here.",
+        understood,
+      },
+    });
+  }
+
+  function goTo(goal: PracticeGoal, understood: string) {
+    const action = availablePracticeAction(goal);
+    if (!action) {
+      sayUnavailable(goal, understood);
+      return;
+    }
+    switch (action.kind) {
+      case "open":
+        openMoment(action.position);
+        break;
+      case "navigate":
+        action.run();
+        break;
+    }
+  }
+
+  async function talkToRook(text: string) {
+    practiceRequest.current?.abort();
+    const request = new AbortController();
+    practiceRequest.current = request;
+    setTalking(true);
+    try {
+      const outcome = await routePractice({
+        text,
+        online,
+        routers: async () => {
+          const { device, cloud } = await questionRouters();
+          return { device, cloud: canUse("open-chat") ? cloud : undefined };
+        },
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(12_000)]),
+      });
+      if (request.signal.aborted) return;
+      if (outcome.kind === "act") goTo(outcome.goal, outcome.understood);
+      else if (outcome.kind === "confirm") {
+        if (availablePracticeAction(outcome.goal)) {
+          setTalk({
+            line: {
+              text: `Did you mean: ${outcome.label}?`,
+              understood: outcome.understood,
+            },
+            confirm: outcome,
+          });
+        } else sayUnavailable(outcome.goal, outcome.understood);
+      } else {
+        setTalk({
+          line: {
+            text: "I couldn’t match that to a practice activity or screen I can open.",
+          },
+        });
+      }
+    } finally {
+      if (practiceRequest.current === request) {
+        practiceRequest.current = null;
+        setTalking(false);
+      }
+    }
+  }
+
+  const talkControls: TodayTalk = {
+    mode: online ? "online" : "offline",
+    busy: talking,
+    line: talk.line,
+    confirm: talk.confirm
+      ? {
+          label: talk.confirm.label,
+          onYes: () => {
+            if (talk.confirm) goTo(talk.confirm.goal, talk.confirm.understood);
+          },
+          onNo: () => {
+            setTalk({
+              line: { text: "Tell me in other words, or tap what you'd like." },
+            });
+          },
+        }
+      : undefined,
+    onAsk: (text) => {
+      void talkToRook(text);
+    },
+    onClose: () => {
+      practiceRequest.current?.abort();
+    },
+  };
+  const navigationConversation = companion && (
+    <TodayRookConversation talk={talkControls} />
+  );
+
   const todayState: TodayState = loading
     ? { kind: "loading" }
     : pick.kind === "new" || pick.kind === "returning"
@@ -483,7 +768,10 @@ export function BoardFirstScreens({
           ? todayMoment
           : momentFromGame(target, units)
         : momentFromPuzzle(target, units, label ?? PUZZLE_LABEL);
-    if (!spec) return;
+    if (spec) openMoment(spec);
+  }
+
+  function openMoment(spec: MomentSpec) {
     setMoment(spec);
     navigate("moment", momentPath(spec.id));
   }
@@ -553,13 +841,21 @@ export function BoardFirstScreens({
   const opening = useOpeningReview(openingGame);
   const dangers = active?.danger?.facts;
 
-  function playToday() {
-    if (pick.kind === "new" || pick.kind === "returning") open(pick.moment);
-    else if (pick.kind === "similar") {
+  function todayPosition(): MomentSpec | undefined {
+    if (pick.kind === "new" || pick.kind === "returning")
+      return todayMoment ?? momentFromGame(pick.moment, units);
+    if (pick.kind === "similar") {
       const puzzle = pack.puzzles.find(({ id }) => id === pick.puzzleId);
-      if (puzzle) open(puzzle);
-    } else if (pick.kind === "warm-up" && warmUp)
-      open(warmUp, "Warm-up position");
+      return puzzle && momentFromPuzzle(puzzle, units, PUZZLE_LABEL);
+    }
+    if (pick.kind === "warm-up" && warmUp)
+      return momentFromPuzzle(warmUp, units, "Warm-up position");
+    return undefined;
+  }
+
+  function playToday() {
+    const position = todayPosition();
+    if (position) openMoment(position);
   }
 
   function lookAt(source: MomentAttemptRecord["source"]) {
@@ -590,11 +886,7 @@ export function BoardFirstScreens({
       kind: "tabs",
       current,
       todayWaiting: pick.kind === "new" || pick.kind === "returning",
-      onNavigate: (tab: TabId) => {
-        if (tab === "play") onPlay();
-        else if (tab === "games") onGames();
-        else navigate(tab);
-      },
+      onNavigate: navigateTab,
       start: (
         <>
           {!loading && <StreakChip days={progress.streak.current} />}
@@ -803,7 +1095,7 @@ export function BoardFirstScreens({
         : tabs(view === "sky" ? "sky" : undefined);
     return (
       <AppShell mode={mode}>
-        <LoadingState>
+        <LoadingState shape={view === "sky" ? "sky" : "page"}>
           {view === "sky"
             ? "Opening your sky…"
             : view === "profile"
@@ -832,11 +1124,9 @@ export function BoardFirstScreens({
           ideas={progress.ideas}
           unitTitles={unitTitles}
           totalUnits={unitTitles.size}
-          rookLine={
-            fresh
-              ? `You found a ${(unitTitles.get(fresh) ?? "new idea").toLowerCase()} in your own game. Next time it shows up, you'll know what to look for.`
-              : "Every position you look at makes the next one easier to see."
-          }
+          rookLine={recapRookLine(
+            fresh ? (unitTitles.get(fresh) ?? "a new idea") : undefined,
+          )}
           onPlayGame={onPlay}
           onNextMoment={() => {
             navigate("today");
@@ -845,6 +1135,7 @@ export function BoardFirstScreens({
             navigate("sky");
           }}
         />
+        {navigationConversation}
       </AppShell>
     );
   }
@@ -865,6 +1156,9 @@ export function BoardFirstScreens({
           stages={skyStages}
           stars={progress.stars}
           newestStar={progress.newestStar}
+          soundHistoryKey={
+            loading ? undefined : history.key("chesscue-heard-sky-milestones")
+          }
           history={(unitId) => unitHistory(input, unitId)}
           onLook={lookAt}
           gameReview={gameReview}
@@ -872,12 +1166,18 @@ export function BoardFirstScreens({
             followUp ? { kind: "puzzle", puzzleId: followUp.id } : undefined
           }
         />
+        {navigationConversation}
       </AppShell>
     );
   }
 
   if (view === "review-home")
-    return <AppShell mode={tabs("games")}>{reviewHome}</AppShell>;
+    return (
+      <AppShell mode={tabs("games")}>
+        {reviewHome}
+        {navigationConversation}
+      </AppShell>
+    );
 
   if (view === "profile")
     return (
@@ -913,7 +1213,9 @@ export function BoardFirstScreens({
           onImportFrom={(site) => {
             onImportFrom(site === "Lichess" ? "lichess" : "chesscom");
           }}
+          thinking={{ online, nano: nanoStatus, cloud: cloudConfigured }}
         />
+        {navigationConversation}
       </AppShell>
     );
 
@@ -934,6 +1236,7 @@ export function BoardFirstScreens({
           const puzzle = pack.puzzles.find((entry) => entry.id === id);
           if (puzzle) open(puzzle);
         }}
+        talk={talkControls}
       />
     </AppShell>
   );

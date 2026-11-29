@@ -3,6 +3,7 @@ import { Chess } from "chess.js";
 import { REVIEW_MOVE_TOLERANCE_CP } from "../../domain/analysis/review-training";
 import { err, ok, type Result } from "../../shared/result/result";
 import type {
+  AnalysisCandidate,
   AnalysisEngineFailure,
   PositionAnalysis,
 } from "../analyze-game/analysis-engine";
@@ -23,6 +24,13 @@ export type LineCheck =
       readonly fen: string;
       readonly engineUci: string;
       readonly engineSan: string;
+      readonly bestCp: number;
+      // An opponent reply to the player's actual move, when the search found one.
+      readonly refutation?:
+        | (Pick<AnalysisCandidate, "uci" | "evaluationCpFromSideToMove"> & {
+            readonly san: string;
+          })
+        | undefined;
     }
   | { readonly kind: "too-short" };
 
@@ -37,13 +45,13 @@ export const MIN_LINE_PLIES = 3;
 // Stockfish's lines compared at each move.
 const LINE_MULTI_PV = 3;
 
-function sanOf(fen: string, uci: string): string | undefined {
+function play(board: Chess, uci: string) {
   try {
-    return new Chess(fen).move({
+    return board.move({
       from: uci.slice(0, 2),
       to: uci.slice(2, 4),
       ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
-    }).san;
+    });
   } catch {
     return undefined;
   }
@@ -70,6 +78,11 @@ export async function checkLine({
     if (signal.aborted)
       return err({ code: "cancelled", message: "Line check cancelled." });
     const fen = board.fen();
+    if (!play(board, uci))
+      return err({
+        code: "no-analysis",
+        message: `${uci} is not legal in the line.`,
+      });
     const followsSolution =
       position.solutionLine[ply] === uci &&
       line
@@ -95,27 +108,35 @@ export async function checkLine({
         said !== undefined &&
         top.evaluationCpFromSideToMove - said.evaluationCpFromSideToMove <=
           tolerance;
-      if (!agrees)
+      if (!agrees) {
+        const side = ply % 2 === 0 ? "own" : "reply";
+        let refutation: Extract<LineCheck, { kind: "breaks" }>["refutation"];
+        if (side === "own" && !board.isGameOver()) {
+          const response = await analyze(board.fen(), 1, signal);
+          if (!response.ok && response.error.code === "cancelled")
+            return response;
+          const candidate = response.ok
+            ? response.value.candidates[0]
+            : undefined;
+          const move = candidate ? play(board, candidate.uci) : undefined;
+          if (candidate && move)
+            refutation = {
+              uci: candidate.uci,
+              san: move.san,
+              evaluationCpFromSideToMove: candidate.evaluationCpFromSideToMove,
+            };
+        }
         return ok({
           kind: "breaks",
           ply,
-          side: ply % 2 === 0 ? "own" : "reply",
+          side,
           fen,
           engineUci: top.uci,
-          engineSan: sanOf(fen, top.uci) ?? top.uci,
+          engineSan: play(new Chess(fen), top.uci)?.san ?? top.uci,
+          bestCp: top.evaluationCpFromSideToMove,
+          refutation,
         });
-    }
-    try {
-      board.move({
-        from: uci.slice(0, 2),
-        to: uci.slice(2, 4),
-        ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
-      });
-    } catch {
-      return err({
-        code: "no-analysis",
-        message: `${uci} is not legal in the line.`,
-      });
+      }
     }
   }
   return ok({ kind: "holds" });

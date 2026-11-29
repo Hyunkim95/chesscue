@@ -85,16 +85,6 @@
   color: var(--cue-pine);
   font-size: 0.875rem;
 }
-.rook-demo__meter {
-  display: block;
-  width: min(100%, 160px);
-  height: 14px;
-  margin-block: 8px 4px;
-}
-.rook-demo__meter::-webkit-meter-optimum-value {
-  background: var(--cue-pine);
-}
-
 .rook-demo__board-status {
   margin-block: 4px;
   color: var(--cue-muted);

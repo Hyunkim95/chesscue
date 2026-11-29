@@ -11,6 +11,14 @@ import {
   RookConversationButton,
   RookComposer,
 } from "../../shared/rook/RookMessage";
+import { AskBar } from "../../shared/rook/AskBar";
+import { RookCompanionPanel } from "../../shared/rook/RookCompanion";
+import {
+  rookQuestion,
+  useRookCompanion,
+} from "../../shared/rook/rook-companion-state";
+import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
+import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import {
   useEffect,
   useLayoutEffect,
@@ -71,6 +79,7 @@ export function PositionChat({
   alternateBoard?: ReactNode;
   onBack: () => void;
 }) {
+  const companion = useRookCompanion();
   const content = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     content.current?.scrollIntoView({ block: "start" });
@@ -86,7 +95,8 @@ export function PositionChat({
     [],
   );
   const [message, setMessage] = useState("");
-  const [discussionOpen, setDiscussionOpen] = useState(false);
+  const [inlineDiscussion, setDiscussionOpen] = useState(false);
+  const discussionOpen = companion?.open ?? inlineDiscussion;
   const chatInput = useRef<HTMLInputElement>(null);
   const [turns, setTurns] = useState<(StudyTurn & { context: string })[]>([]);
   const [nano, setNano] = useState<NanoState>("checking");
@@ -176,8 +186,8 @@ export function PositionChat({
       return false;
     }
   }
-  async function send() {
-    const text = message.trim();
+  async function send(input = message) {
+    const text = input.trim();
     if (!text || thinking) return;
     const run = new AbortController();
     active.current = run;
@@ -367,6 +377,10 @@ export function PositionChat({
       disabled={thinking}
     />
   );
+  const voice = useRookSpeech((text) => {
+    void send(text);
+  });
+  const listening = voice.state.status === "listening";
   return (
     <section
       ref={content}
@@ -424,14 +438,16 @@ export function PositionChat({
             >
               Reset
             </button>
-            <RookConversationButton
-              expanded={discussionOpen}
-              onClick={() => {
-                setDiscussionOpen(!discussionOpen);
-                if (!discussionOpen)
-                  chatInput.current?.focus({ preventScroll: true });
-              }}
-            />
+            {!companion && (
+              <RookConversationButton
+                expanded={discussionOpen}
+                onClick={() => {
+                  setDiscussionOpen(!discussionOpen);
+                  if (!discussionOpen)
+                    chatInput.current?.focus({ preventScroll: true });
+                }}
+              />
+            )}
             <p className="board-turn" aria-live="polite">
               {board.isGameOver()
                 ? board.isCheckmate()
@@ -445,7 +461,37 @@ export function PositionChat({
         </section>
         <div className="study-sidebar">
           <section className="rook-board-dock" aria-label="Discuss with Rook">
-            {isSidePanel ? (
+            {companion ? (
+              <>
+                {isSidePanel && boardCues}
+                {positionFeedback}
+                <RookCompanionPanel
+                  mood={thinking ? "think" : "idle"}
+                  prompt={
+                    turns.at(-1)?.speaker !== "You"
+                      ? rookQuestion(turns.at(-1)?.text)
+                      : undefined
+                  }
+                  onClose={voice.cancel}
+                >
+                  {conversation}
+                  <RookSpeechStatus voice={voice} />
+                  <AskBar
+                    mode="offline"
+                    onAsk={(text) => {
+                      voice.cancel();
+                      void send(text);
+                    }}
+                    onMic={() => {
+                      if (listening) voice.stop();
+                      else void voice.start();
+                    }}
+                    listening={listening}
+                    disabled={thinking}
+                  />
+                </RookCompanionPanel>
+              </>
+            ) : isSidePanel ? (
               <RookBoardShelf
                 open={discussionOpen}
                 conversation={conversation}
@@ -477,7 +523,7 @@ export function PositionChat({
             {(notice || thinking) && (
               <p role="status">
                 {thinking ? (
-                  <LoadingText>Rook is thinking…</LoadingText>
+                  <LoadingText rook>Rook is thinking…</LoadingText>
                 ) : (
                   notice
                 )}

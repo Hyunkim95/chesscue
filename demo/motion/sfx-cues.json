@@ -1,0 +1,48 @@
+{
+  "fps": 60,
+  "durationFrames": 10800,
+  "cues": [
+    {
+      "frame": 3033,
+      "clip": "move.wav",
+      "gainDb": -7,
+      "event": "Rf2 lands"
+    },
+    {
+      "frame": 3172,
+      "clip": "move.wav",
+      "gainDb": -8,
+      "event": "Ne4 lands"
+    },
+    {
+      "frame": 4014,
+      "clip": "rook-reveal.wav",
+      "gainDb": -5,
+      "event": "Rook's first threat annotation appears"
+    },
+    {
+      "frame": 5011,
+      "clip": "capture.wav",
+      "gainDb": -7,
+      "event": "Qxg5+ lands"
+    },
+    {
+      "frame": 8037,
+      "clip": "moment-complete.wav",
+      "gainDb": -3,
+      "event": "Calculated appears after verification"
+    },
+    {
+      "frame": 9162,
+      "clip": "sky-arrival.wav",
+      "gainDb": -5,
+      "event": "Sky opens"
+    },
+    {
+      "frame": 9858,
+      "clip": "star-shines.wav",
+      "gainDb": -2,
+      "event": "Recap star lights"
+    }
+  ]
+}

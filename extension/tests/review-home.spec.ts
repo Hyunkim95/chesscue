@@ -216,7 +216,7 @@ test("opens Review first and keeps Practice, Play and import within reach", asyn
     await expect(
       emptyReview.getByRole("button", { name: "Import PGN" }),
     ).toBeVisible();
-    await expect(emptyReview.locator("img")).toHaveCount(1);
+    await expect(emptyReview.locator(".rook-character")).toBeVisible();
     await page.screenshot({
       path: test.info().outputPath("review-empty-320.png"),
     });

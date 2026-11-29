@@ -27,3 +27,26 @@ for (const width of [1280, 768, 375])
       fullPage: true,
     });
   });
+
+test("desktop Profile keeps account controls beside progress and clear of Rook", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Profile", exact: true }).click();
+  const rankPath = page.getByRole("region", { name: "Rank path" });
+  const settings = page.getByRole("region", { name: "Settings" });
+  const account = settings.getByRole("button", { name: "Account settings" });
+  await expect(account).toBeInViewport({ ratio: 1 });
+  await account.click({ trial: true });
+
+  const [rank, preferences, rook] = await Promise.all([
+    rankPath.boundingBox(),
+    settings.boundingBox(),
+    page.getByRole("button", { name: "Talk to Rook" }).boundingBox(),
+  ]);
+  if (!rank || !preferences || !rook) throw new Error("Missing profile layout");
+  expect(preferences.x).toBeGreaterThan(rank.x + rank.width);
+  expect(preferences.y).toBeCloseTo(rank.y);
+  expect(preferences.x + preferences.width).toBeLessThanOrEqual(rook.x);
+});

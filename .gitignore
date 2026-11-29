@@ -1,4 +1,5 @@
 node_modules/
+.pnpm-store/
 dist/
 coverage/
 playwright-report/
@@ -21,3 +22,5 @@ src/generated/
 /research_notes/
 
 .claude/worktrees/
+
+/demo/motion/out/

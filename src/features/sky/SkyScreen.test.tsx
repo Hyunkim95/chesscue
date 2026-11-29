@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import * as soundEffects from "../../shared/ui/sound-effects";
 import { SkyScreen, type SkyScreenProps } from "./SkyScreen";
 
 afterEach(cleanup);
@@ -36,6 +37,51 @@ const props: SkyScreenProps = {
   onLook: () => undefined,
 };
 
+test("Sky presents each milestone once and gives a completed constellation priority", () => {
+  const soundHistoryKey = "test-sky-milestones";
+  const sound = vi
+    .spyOn(soundEffects, "playSound")
+    .mockImplementation(() => undefined);
+  try {
+    const first = render(
+      <SkyScreen {...props} soundHistoryKey={soundHistoryKey} />,
+    );
+    expect(sound).toHaveBeenCalledExactlyOnceWith("starShines");
+    first.unmount();
+
+    const completed: SkyScreenProps["stars"] = new Map([
+      ["fork", "spotted"],
+      ["mate", "shining"],
+      ["pin", "shining"],
+      ["race", "spotted"],
+    ]);
+    const second = render(
+      <SkyScreen
+        {...props}
+        stars={completed}
+        soundHistoryKey={soundHistoryKey}
+      />,
+    );
+    expect(sound.mock.calls).toEqual([
+      ["starShines"],
+      ["constellationComplete"],
+    ]);
+    second.unmount();
+
+    render(
+      <SkyScreen
+        {...props}
+        stars={completed}
+        soundHistoryKey={soundHistoryKey}
+      />,
+    );
+    expect(sound).toHaveBeenCalledTimes(2);
+  } finally {
+    localStorage.removeItem(soundHistoryKey);
+    sound.mockRestore();
+  }
+});
+
 test("names all four states, counts lit stars, and highlights the newest star", () => {
   const { container } = render(<SkyScreen {...props} />);
 
@@ -57,6 +103,9 @@ test("names all four states, counts lit stars, and highlights the newest star", 
   expect(container.querySelector(".sky-star--newest")).toContainElement(
     screen.getByRole("button", { name: "Fork, spotted" }),
   );
+  // Only the newest star ignites with rays.
+  expect(container.querySelectorAll(".sky-rays")).toHaveLength(1);
+  expect(container.querySelector(".sky-star--newest .sky-rays")).not.toBeNull();
 });
 
 test("opens the sheet with ordered moments and passes the selected source to Look", () => {

@@ -1,0 +1,1761 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ChessCue Motion Kit</title>
+    <style>
+      /* Motion for the #BuildHybridAI film: the night observatory of
+         ChessCue's Sky, on a 1920×1080 canvas. Every asset is a pure
+         function of time, so render.mjs can export identical frames. */
+      @font-face {
+        font-family: "Newsreader";
+        font-weight: 400;
+        src: url("../../node_modules/@fontsource/newsreader/files/newsreader-latin-400-normal.woff2")
+          format("woff2");
+      }
+      @font-face {
+        font-family: "Newsreader";
+        font-weight: 600;
+        src: url("../../node_modules/@fontsource/newsreader/files/newsreader-latin-600-normal.woff2")
+          format("woff2");
+      }
+      @font-face {
+        font-family: "Newsreader";
+        font-style: italic;
+        font-weight: 400;
+        src: url("../../node_modules/@fontsource/newsreader/files/newsreader-latin-400-italic.woff2")
+          format("woff2");
+      }
+      @font-face {
+        font-family: "DM Sans";
+        font-weight: 500;
+        src: url("../../node_modules/@fontsource/dm-sans/files/dm-sans-latin-500-normal.woff2")
+          format("woff2");
+      }
+      @font-face {
+        font-family: "DM Sans";
+        font-weight: 700;
+        src: url("../../node_modules/@fontsource/dm-sans/files/dm-sans-latin-700-normal.woff2")
+          format("woff2");
+      }
+      :root {
+        color-scheme: dark;
+        --night: #0a1613;
+        --ivory: #f0e8d6;
+        --muted: #9db3a9;
+        --brass: #dfc493;
+      }
+      body {
+        margin: 0;
+        background: #050b09;
+        color: var(--ivory);
+        font:
+          15px "DM Sans",
+          system-ui,
+          sans-serif;
+      }
+      main {
+        display: grid;
+        gap: 12px;
+        padding: 16px;
+      }
+      canvas {
+        width: 100%;
+        max-width: 1280px;
+        aspect-ratio: 16 / 9;
+        background: repeating-conic-gradient(#121a17 0 25%, #0d1411 0 50%) 0 0 /
+          32px 32px;
+        border: 1px solid #24403a;
+        border-radius: 8px;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      button {
+        font: inherit;
+        color: var(--ivory);
+        background: #10221d;
+        border: 1px solid #24403a;
+        border-radius: 999px;
+        padding: 6px 12px;
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] {
+        background: var(--brass);
+        color: var(--night);
+      }
+      body.render main > :not(canvas) {
+        display: none;
+      }
+      body.render main {
+        padding: 0;
+      }
+      body.render canvas {
+        width: 1920px;
+        max-width: none;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Assets"></nav>
+      <canvas width="1920" height="1080"></canvas>
+      <p>
+        Checkered areas are transparent in the exported masters.
+        <span id="label"></span>
+      </p>
+    </main>
+    <script>
+      (() => {
+        const W = 1920;
+        const H = 1080;
+        const C = {
+          night: "#0a1613",
+          deep: "#040b09",
+          jade: "#7fcaa8",
+          brass: "#dfc493",
+          ivory: "#f0e8d6",
+          coral: "#e3907a",
+          teal: "#2f8f86",
+          rose: "#c98fb4",
+        };
+        const TAU = Math.PI * 2;
+        const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+        const lerp = (a, b, t) => a + (b - a) * t;
+        const seg = (t, a, b) => clamp((t - a) / (b - a));
+        const easeInOut = (t) =>
+          t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+        const easeIn = (t) => t * t * t;
+        const easeBack = (t) => {
+          const c = 1.9;
+          return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
+        };
+        const rgba = (hex, a) => {
+          const n = parseInt(hex.slice(1), 16);
+          return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${clamp(a)})`;
+        };
+
+        function rng(seed) {
+          let a = seed >>> 0;
+          return () => {
+            a = (a + 0x6d2b79f5) >>> 0;
+            let t = a;
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+          };
+        }
+        const gauss = (r) =>
+          Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(TAU * r());
+
+        const pickColor = (r) => {
+          const v = r();
+          return v < 0.7
+            ? C.ivory
+            : v < 0.86
+              ? C.brass
+              : v < 0.95
+                ? C.jade
+                : C.rose;
+        };
+
+        // A point on the unit sphere from latitude and longitude, in the
+        // frame of a band whose pole is tilted, so the Milky Way crosses
+        // the globe on a slant.
+        function bandPoint(lat, lon) {
+          const x = Math.cos(lat) * Math.cos(lon);
+          const y = Math.sin(lat);
+          const z = Math.cos(lat) * Math.sin(lon);
+          const tilt = 0.55;
+          return {
+            x,
+            y: y * Math.cos(tilt) - z * Math.sin(tilt),
+            z: y * Math.sin(tilt) + z * Math.cos(tilt),
+          };
+        }
+
+        // The celestial globe: scattered stars, a dense Milky Way band,
+        // nebula clouds along it, and a few constellations.
+        const sky = (() => {
+          const r = rng(7);
+          const stars = Array.from({ length: 2600 }, () => {
+            const u = r() * 2 - 1;
+            const phi = r() * TAU;
+            const s = Math.sqrt(1 - u * u);
+            return {
+              x: s * Math.cos(phi),
+              y: u,
+              z: s * Math.sin(phi),
+              mag: Math.pow(r(), 3.2),
+              color: pickColor(r),
+              phase: r() * TAU,
+              speed: 2 + r() * 6,
+            };
+          });
+          const dust = Array.from({ length: 22000 }, () => {
+            const p = bandPoint(
+              gauss(r) * (r() < 0.7 ? 0.07 : 0.16),
+              r() * TAU,
+            );
+            return {
+              ...p,
+              a: 0.25 + r() * 0.55,
+              s: 0.8 + r() * 1.4,
+              color: r() < 0.8 ? C.ivory : r() < 0.5 ? C.jade : C.brass,
+            };
+          });
+          const clouds = Array.from({ length: 90 }, (_, i) => {
+            const p = bandPoint(gauss(r) * 0.08, (i / 70) * TAU + r() * 0.1);
+            const v = r();
+            return {
+              ...p,
+              size: 0.08 + r() * 0.18,
+              a: 0.12 + r() * 0.16,
+              color:
+                v < 0.45
+                  ? C.teal
+                  : v < 0.75
+                    ? C.jade
+                    : v < 0.9
+                      ? C.rose
+                      : C.brass,
+            };
+          });
+          // Constellations: chains of the brighter stars near each other.
+          const bright = stars.filter((s) => s.mag > 0.42);
+          const shapes = [];
+          for (let k = 0; k < 9; k++) {
+            let cur = bright[Math.floor(r() * bright.length)];
+            const chain = [cur];
+            for (let j = 0; j < 4 + Math.floor(r() * 3); j++) {
+              let best;
+              let bestD = Infinity;
+              for (const c of bright) {
+                if (chain.includes(c)) continue;
+                const d =
+                  (c.x - cur.x) ** 2 + (c.y - cur.y) ** 2 + (c.z - cur.z) ** 2;
+                if (d > 0.004 && d < bestD) {
+                  bestD = d;
+                  best = c;
+                }
+              }
+              if (!best || bestD > 0.06) break;
+              chain.push(best);
+              cur = best;
+            }
+            if (chain.length > 2) shapes.push(chain);
+          }
+          return { stars, dust, clouds, shapes };
+        })();
+
+        // Rotates about the vertical axis by a, then tilts by b.
+        function turn(p, a, b) {
+          const x1 = p.x * Math.cos(a) + p.z * Math.sin(a);
+          const z1 = -p.x * Math.sin(a) + p.z * Math.cos(a);
+          const y2 = p.y * Math.cos(b) - z1 * Math.sin(b);
+          const z2 = p.y * Math.sin(b) + z1 * Math.cos(b);
+          return { x: x1, y: y2, z: z2 };
+        }
+
+        // A four-pointed glint with a soft halo and a faint second cross:
+        // the sparkle used everywhere in the kit.
+        function glint(ctx, x, y, size, alpha, color, spin = 0) {
+          if (alpha <= 0.004 || size <= 0.2) return;
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.globalCompositeOperation = "lighter";
+          const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 3);
+          halo.addColorStop(0, rgba(color, 0.6 * alpha));
+          halo.addColorStop(0.3, rgba(color, 0.18 * alpha));
+          halo.addColorStop(1, rgba(color, 0));
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(0, 0, size * 3, 0, TAU);
+          ctx.fill();
+          ctx.rotate(spin);
+          const ray = (length, width, a) => {
+            const g = ctx.createLinearGradient(0, 0, length, 0);
+            g.addColorStop(0, rgba("#ffffff", 0.95 * a));
+            g.addColorStop(0.2, rgba(color, 0.7 * a));
+            g.addColorStop(1, rgba(color, 0));
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.moveTo(0, -width);
+            ctx.lineTo(length, 0);
+            ctx.lineTo(0, width);
+            ctx.closePath();
+            ctx.fill();
+          };
+          for (let i = 0; i < 4; i++) {
+            ray(size * (i % 2 === 0 ? 5 : 3.6), size * 0.15, alpha);
+            ctx.rotate(Math.PI / 2);
+          }
+          ctx.rotate(Math.PI / 4);
+          for (let i = 0; i < 4; i++) {
+            ray(size * 1.8, size * 0.09, alpha * 0.55);
+            ctx.rotate(Math.PI / 2);
+          }
+          ctx.fillStyle = rgba("#ffffff", alpha);
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(0.9, size * 0.32), 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        function dot(ctx, x, y, r, color, alpha) {
+          if (alpha <= 0.003) return;
+          ctx.fillStyle = rgba(color, alpha);
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, TAU);
+          ctx.fill();
+        }
+
+        function soft(ctx, x, y, radius, color, alpha) {
+          if (alpha <= 0.003 || radius <= 1) return;
+          const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+          g.addColorStop(0, rgba(color, alpha));
+          g.addColorStop(0.5, rgba(color, alpha * 0.35));
+          g.addColorStop(1, rgba(color, 0));
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, TAU);
+          ctx.fill();
+        }
+
+        // An anamorphic flare: a long horizontal streak of light.
+        function flare(ctx, x, y, length, alpha, color = C.brass) {
+          if (alpha <= 0.004) return;
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.translate(x, y);
+          ctx.scale(1, 0.018);
+          soft(ctx, 0, 0, length, color, 0.55 * alpha);
+          ctx.restore();
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          soft(ctx, x, y, length * 0.12, C.ivory, 0.35 * alpha);
+          ctx.restore();
+          glint(ctx, x, y, 16, alpha, C.ivory, 0);
+        }
+
+        // Shooting stars: a bright head and a fading tail.
+        function meteor(
+          ctx,
+          t,
+          start,
+          life,
+          x0,
+          y0,
+          angle,
+          length,
+          color = C.ivory,
+        ) {
+          const k = (t - start) / life;
+          if (k < 0 || k > 1) return;
+          const travel = easeOut(k) * length;
+          const hx = x0 + Math.cos(angle) * travel;
+          const hy = y0 + Math.sin(angle) * travel;
+          const tail = Math.min(travel, 260);
+          const g = ctx.createLinearGradient(
+            hx,
+            hy,
+            hx - Math.cos(angle) * tail,
+            hy - Math.sin(angle) * tail,
+          );
+          const a = Math.sin(k * Math.PI);
+          g.addColorStop(0, rgba(color, 0.9 * a));
+          g.addColorStop(1, rgba(color, 0));
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = g;
+          ctx.lineWidth = 2.4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(hx, hy);
+          ctx.lineTo(hx - Math.cos(angle) * tail, hy - Math.sin(angle) * tail);
+          ctx.stroke();
+          ctx.restore();
+          glint(ctx, hx, hy, 6, a, color, k * 2);
+        }
+
+        // The visible hemisphere of the globe at (cx, cy), radius R.
+        function globe(ctx, g) {
+          const { cx, cy, R, a, b, t, reveal = 1 } = g;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy, R, 0, TAU);
+          ctx.clip();
+          const fill = ctx.createRadialGradient(
+            cx - R * 0.28,
+            cy - R * 0.32,
+            R * 0.04,
+            cx,
+            cy,
+            R,
+          );
+          fill.addColorStop(0, "#205a4b");
+          fill.addColorStop(0.45, "#0f2c25");
+          fill.addColorStop(0.82, C.night);
+          fill.addColorStop(1, "#020605");
+          ctx.fillStyle = fill;
+          ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+
+          const project = (p) => {
+            const q = turn(p, a, b);
+            return { X: cx + q.x * R, Y: cy - q.y * R, z: q.z };
+          };
+          const onScreen = ({ X, Y }, m = 40) =>
+            X > -m && X < W + m && Y > -m && Y < H + m;
+
+          // Nebula clouds along the band.
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          for (const c of sky.clouds) {
+            const P = project(c);
+            if (P.z <= 0) continue;
+            const radius = c.size * R * (0.45 + 0.55 * P.z);
+            if (!onScreen(P, radius)) continue;
+            soft(ctx, P.X, P.Y, radius, c.color, c.a * Math.sqrt(P.z) * reveal);
+          }
+          ctx.restore();
+
+          // Graticule.
+          ctx.lineWidth = 1.3;
+          const line = (points, alpha) => {
+            ctx.strokeStyle = rgba(C.brass, alpha * reveal);
+            ctx.beginPath();
+            let open = false;
+            for (const p of points) {
+              const P = project(p);
+              if (P.z <= 0) {
+                open = false;
+                continue;
+              }
+              if (open) ctx.lineTo(P.X, P.Y);
+              else ctx.moveTo(P.X, P.Y);
+              open = true;
+            }
+            ctx.stroke();
+          };
+          for (let m = 0; m < 18; m++) {
+            const lon = (m / 18) * TAU;
+            const pts = [];
+            for (let k = 0; k <= 72; k++) {
+              const lat = -Math.PI / 2 + (k / 72) * Math.PI;
+              pts.push({
+                x: Math.cos(lat) * Math.cos(lon),
+                y: Math.sin(lat),
+                z: Math.cos(lat) * Math.sin(lon),
+              });
+            }
+            line(pts, m % 3 === 0 ? 0.26 : 0.1);
+          }
+          for (let l = -4; l <= 4; l++) {
+            const lat = (l / 9) * Math.PI;
+            const pts = [];
+            for (let k = 0; k <= 144; k++) {
+              const lon = (k / 144) * TAU;
+              pts.push({
+                x: Math.cos(lat) * Math.cos(lon),
+                y: Math.sin(lat),
+                z: Math.cos(lat) * Math.sin(lon),
+              });
+            }
+            line(pts, l === 0 ? 0.3 : 0.1);
+          }
+
+          // Milky Way dust.
+          for (const d of sky.dust) {
+            const P = project(d);
+            if (P.z <= 0 || !onScreen(P, 2)) continue;
+            ctx.fillStyle = rgba(d.color, d.a * (0.3 + 0.7 * P.z) * reveal);
+            ctx.fillRect(P.X, P.Y, d.s, d.s);
+          }
+
+          // Constellations, dashed like the Sky screen.
+          ctx.save();
+          ctx.setLineDash([6, 9]);
+          ctx.lineWidth = 1.6;
+          for (const chain of sky.shapes) {
+            const pts = chain.map(project);
+            if (pts.some((P) => P.z <= 0.15)) continue;
+            ctx.strokeStyle = rgba(C.ivory, 0.32 * reveal);
+            ctx.beginPath();
+            pts.forEach((P, i) =>
+              i ? ctx.lineTo(P.X, P.Y) : ctx.moveTo(P.X, P.Y),
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // Chess-piece constellations riding on the globe.
+          for (const gp of globePieces) {
+            const pts = gp.stars.map(project);
+            if (pts.some((P) => P.z <= 0.12)) continue;
+            const depth = Math.min(...pts.map((P) => P.z));
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = rgba(C.brass, 0.32 * depth * reveal);
+            ctx.fillStyle = rgba(C.teal, 0.06 * depth * reveal);
+            for (const contour of gp.outline) {
+              ctx.beginPath();
+              contour.forEach((p, i) => {
+                const P = project(p);
+                if (i) ctx.lineTo(P.X, P.Y);
+                else ctx.moveTo(P.X, P.Y);
+              });
+              ctx.fill();
+              ctx.stroke();
+            }
+            ctx.restore();
+            ctx.save();
+            ctx.setLineDash([7, 9]);
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = rgba(C.ivory, 0.5 * depth * reveal);
+            ctx.beginPath();
+            pts.forEach((P, i) =>
+              i ? ctx.lineTo(P.X, P.Y) : ctx.moveTo(P.X, P.Y),
+            );
+            ctx.closePath();
+            ctx.stroke();
+            ctx.restore();
+            pts.forEach((P, i) => {
+              const s = gp.stars[i];
+              const tw = 0.7 + 0.3 * Math.sin(t * (4 + i) + i);
+              dot(
+                ctx,
+                P.X,
+                P.Y,
+                2 + s.mag * 2.5,
+                s.mag > 1 ? C.brass : C.ivory,
+                depth * reveal,
+              );
+              glint(
+                ctx,
+                P.X,
+                P.Y,
+                (4 + s.mag * 7) * tw * depth,
+                depth * reveal * tw,
+                s.mag > 1 ? C.brass : C.ivory,
+                t + i,
+              );
+            });
+          }
+
+          // Stars, with fast twinkles.
+          for (const s of sky.stars) {
+            const P = project(s);
+            if (P.z <= 0.02 || !onScreen(P)) continue;
+            const depth = Math.sqrt(P.z);
+            const tw = Math.pow(
+              Math.max(0, Math.sin(s.phase + t * s.speed)),
+              10,
+            );
+            const r = (0.7 + s.mag * 2.6) * (0.5 + depth * 0.6);
+            dot(ctx, P.X, P.Y, r, s.color, (0.4 + 0.6 * depth) * reveal);
+            if (s.mag > 0.3 || tw > 0.45)
+              glint(
+                ctx,
+                P.X,
+                P.Y,
+                (2.4 + s.mag * 7) * depth,
+                Math.max(tw, s.mag > 0.6 ? 0.55 : 0) * depth * reveal,
+                s.color,
+                t * 0.5 + s.phase,
+              );
+          }
+          const limb = ctx.createRadialGradient(cx, cy, R * 0.84, cx, cy, R);
+          limb.addColorStop(0, rgba(C.jade, 0));
+          limb.addColorStop(1, rgba(C.jade, 0.36));
+          ctx.fillStyle = limb;
+          ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+          ctx.restore();
+
+          // Jade aurora outside the rim, then the brass rim.
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          const aura = ctx.createRadialGradient(cx, cy, R, cx, cy, R + 180);
+          aura.addColorStop(0, rgba(C.jade, 0.34));
+          aura.addColorStop(0.35, rgba(C.teal, 0.1));
+          aura.addColorStop(1, rgba(C.teal, 0));
+          ctx.fillStyle = aura;
+          ctx.beginPath();
+          ctx.arc(cx, cy, R + 180, 0, TAU);
+          ctx.arc(cx, cy, R, 0, TAU, true);
+          ctx.fill();
+          for (const [width, alpha] of [
+            [30, 0.06],
+            [14, 0.12],
+            [6, 0.3],
+          ]) {
+            ctx.strokeStyle = rgba(C.brass, alpha);
+            ctx.lineWidth = width;
+            ctx.beginPath();
+            ctx.arc(cx, cy, R, 0, TAU);
+            ctx.stroke();
+          }
+          ctx.restore();
+          ctx.strokeStyle = rgba(C.brass, 0.95);
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, R, 0, TAU);
+          ctx.stroke();
+        }
+
+        // Fairy dust shed from the rim: each mote is born on the edge,
+        // curls outward and twinkles out.
+        function rimDust(ctx, cx, cy, R, t, seed, from, to, count, span = 1.4) {
+          const r = rng(seed);
+          for (let i = 0; i < count; i++) {
+            const born = r() * span;
+            const angle = lerp(from, to, r());
+            const life = 0.6 + r() * 0.9;
+            const drift = 40 + r() * 220;
+            const curl = (r() - 0.5) * 1.6;
+            const size = 1.5 + Math.pow(r(), 2) * 9;
+            const color = pickColor(r);
+            const twk = 6 + r() * 14;
+            const age = (t - born) / life;
+            if (age < 0 || age > 1) continue;
+            const d = R + drift * easeOut(age);
+            const ang = angle + curl * age * (drift / R);
+            const X = cx + Math.cos(ang) * d;
+            const Y = cy + Math.sin(ang) * d + 40 * age * age;
+            if (X < -40 || X > W + 40 || Y < -40 || Y > H + 40) continue;
+            const a =
+              Math.sin(age * Math.PI) * (0.55 + 0.45 * Math.sin(age * twk + i));
+            if (size > 4)
+              glint(ctx, X, Y, size * (1 - age * 0.5), a, color, age * 3 + i);
+            else dot(ctx, X, Y, size * 0.6, color, a);
+          }
+        }
+
+        // 1. Observatory swipe: a star globe rolls in from the right,
+        // covers the frame at the midpoint (cut there), and rolls out.
+        function swipe(ctx, t, dur) {
+          const R = 0.8 * W;
+          const reach = W / 2 + R + 260;
+          const p = t / dur;
+          const k =
+            p < 0.42
+              ? 0.5 * easeOut(p / 0.42)
+              : p < 0.58
+                ? 0.5 + ((p - 0.42) / 0.16) * 0.02
+                : 0.52 + 0.48 * Math.pow((p - 0.58) / 0.42, 2.2);
+          const cx = W / 2 + reach - (2 * reach * k) / 1.04;
+          const cy = H / 2 + 60;
+          const travel = W / 2 + reach - cx;
+          globe(ctx, { cx, cy, R, a: 0.6 + travel / R, b: -0.35, t });
+          meteor(ctx, t, 0.55, 0.5, 300, 160, 0.5, 900, C.ivory);
+          meteor(ctx, t, 0.75, 0.45, 1500, 120, 2.5, 700, C.brass);
+          if (p < 0.5) {
+            rimDust(
+              ctx,
+              cx,
+              cy,
+              R,
+              t,
+              11,
+              Math.PI * 0.6,
+              Math.PI * 1.4,
+              420,
+              0.9,
+            );
+            flare(ctx, cx - R, cy, 1000, Math.sin(clamp(p / 0.45) * Math.PI));
+          } else {
+            rimDust(
+              ctx,
+              cx,
+              cy,
+              R,
+              t,
+              12,
+              -0.4 * Math.PI,
+              0.4 * Math.PI,
+              420,
+              1.6,
+            );
+            flare(
+              ctx,
+              cx + R,
+              cy,
+              1000,
+              Math.sin(clamp((p - 0.6) / 0.4) * Math.PI),
+            );
+          }
+        }
+
+        const skyStars = (() => {
+          const r = rng(21);
+          return Array.from({ length: 700 }, () => ({
+            x: r() * W,
+            y: r() * H,
+            mag: Math.pow(r(), 4),
+            phase: r() * TAU,
+            speed: 1 + r() * 4,
+            color: pickColor(r),
+          }));
+        })();
+
+        function backdrop(ctx, t, fade = 1) {
+          const g = ctx.createRadialGradient(
+            W * 0.5,
+            H * 0.05,
+            50,
+            W * 0.5,
+            H * 0.5,
+            W * 0.85,
+          );
+          g.addColorStop(0, "#1b4238");
+          g.addColorStop(0.55, C.night);
+          g.addColorStop(1, C.deep);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, W, H);
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          soft(ctx, W * 0.22, H * 0.18, 520, C.teal, 0.08 * fade);
+          soft(ctx, W * 0.8, H * 0.12, 460, C.rose, 0.05 * fade);
+          ctx.restore();
+          for (const s of skyStars) {
+            const tw = 0.5 + 0.5 * Math.sin(s.phase + t * s.speed);
+            dot(
+              ctx,
+              s.x,
+              s.y,
+              0.6 + s.mag * 1.6,
+              s.color,
+              fade * (0.2 + 0.55 * tw),
+            );
+            if (s.mag > 0.45)
+              glint(
+                ctx,
+                s.x,
+                s.y,
+                2 + s.mag * 5,
+                fade * Math.pow(tw, 5),
+                s.color,
+                t * 0.3,
+              );
+          }
+        }
+
+        // Long-exposure star trails wheeling about the pole above the
+        // dome, like an observatory's night-long photograph.
+        function trails(ctx, t, px, py, fade) {
+          const r = rng(77);
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.lineCap = "round";
+          for (let i = 0; i < 260; i++) {
+            const rad = 40 + Math.pow(r(), 0.7) * 1500;
+            const start = r() * TAU;
+            const len = (0.08 + r() * 0.22) * seg(t, 0.4, 4.5);
+            const color = pickColor(r);
+            const a = (0.08 + r() * 0.22) * fade;
+            ctx.strokeStyle = rgba(color, a);
+            ctx.lineWidth = 0.8 + r() * 1.4;
+            ctx.beginPath();
+            ctx.arc(px, py, rad, start + t * 0.05, start + t * 0.05 + len);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function text(
+          ctx,
+          str,
+          x,
+          y,
+          font,
+          color,
+          alpha,
+          spacing = 0,
+          align = "center",
+        ) {
+          ctx.save();
+          ctx.font = font;
+          ctx.fillStyle = rgba(color, alpha);
+          ctx.textAlign = align;
+          ctx.textBaseline = "alphabetic";
+          if ("letterSpacing" in ctx) ctx.letterSpacing = `${spacing}px`;
+          ctx.fillText(str, x, y);
+          ctx.restore();
+        }
+
+        // Chess-piece outlines from DejaVu Sans (Bitstream Vera licence),
+        // flipped to screen coordinates. Constellations are traced along
+        // them, like the figures in an old star atlas.
+        const PIECE_PATHS = {
+          king: "M848 1081Q849 1078 851 1075Q816 1032 765 1004Q691 963 613.0 963.0Q535 963 461.5 1003.5Q388 1044 346.0 1118.5Q304 1193 304 1273Q304 1354 345.0 1427.0Q386 1500 460 1540Q482 1554 505 1562H848ZM989 1562H1331Q1355 1554 1377 1540Q1451 1500 1491.5 1427.0Q1532 1354 1532 1273Q1532 1193 1490.5 1118.5Q1449 1044 1375.5 1003.5Q1302 963 1223 963Q1146 963 1072 1004Q1020 1032 986 1075Q988 1078 989 1081ZM540 1665V1968H1297V1665ZM458 2048V1665Q416 1652 378 1630Q309 1576 255.0 1478.0Q201 1380 201 1273Q201 1165 256.0 1066.5Q311 968 410.0 915.0Q509 862 613 862Q693 862 769 893V891Q769 855 787.0 823.5Q805 792 837 774Q850 767 866 763V709H758V639H866V552H971V639H1079V709H971V763Q987 767 1000 774Q1031 792 1049.5 823.5Q1068 855 1068 891V893Q1144 862 1223 862Q1327 862 1426.0 915.0Q1525 968 1580.0 1066.5Q1635 1165 1635 1273Q1635 1380 1581.0 1478.0Q1527 1576 1459 1630Q1420 1652 1379 1665V2048ZM825 899Q825 924 837.5 945.5Q850 967 872.5 979.5Q895 992 918 992Q942 992 964.5 979.5Q987 967 999.0 945.5Q1011 924 1011 899Q1011 875 999.0 852.5Q987 830 964.5 818.5Q942 807 918 807Q895 807 872.5 818.5Q850 830 837.5 852.5Q825 875 825 899Z",
+          queen:
+            "M333 1029Q238 1027 226 932Q226 904 240.5 878.5Q255 853 282.0 839.0Q309 825 338 825Q366 825 393.0 839.0Q420 853 434.0 878.5Q448 904 448 932Q444 996 387 1018L626 1524L574 822Q491 822 473 729Q473 701 487.5 676.0Q502 651 528.5 637.0Q555 623 586 623Q614 623 640.5 637.0Q667 651 681.5 676.0Q696 701 696 729Q694 774 648 808L837 1556L880 736Q813 706 811 658Q811 630 826.0 604.0Q841 578 867.5 565.0Q894 552 921 552Q950 552 976.5 565.0Q1003 578 1018.0 604.0Q1033 630 1033 658Q1030 712 963 736L1001 1558L1186 818Q1140 771 1140 729Q1140 702 1154.5 676.5Q1169 651 1196.0 637.0Q1223 623 1250 623Q1280 623 1307.0 637.0Q1334 651 1348.5 676.5Q1363 702 1363 729Q1352 814 1266 830L1174 1524L1431 1009Q1388 975 1388 932Q1388 904 1402.5 878.5Q1417 853 1443.5 839.5Q1470 826 1498 826Q1528 826 1554.5 839.5Q1581 853 1595.5 878.5Q1610 904 1610 932Q1597 1026 1498 1026L1338 1489V2048H477V1489ZM1281 1778V1553L1100 1628H737L554 1567V1778ZM554 1826V1990H1281V1826ZM512 1486 589 1528 358 1002Q365 999 372 995Q390 985 400.0 967.5Q410 950 410 931Q410 911 400.0 893.5Q390 876 372.5 866.0Q355 856 335 856Q317 856 299.5 866.0Q282 876 271.5 893.5Q261 911 261 931Q261 950 271.0 967.5Q281 985 299.0 995.0Q317 1005 335 1005Q342 1005 351 1004ZM661 1524 797 1556 610 795Q616 793 621 790Q638 780 647.5 762.5Q657 745 657.0 726.0Q657 707 647.5 689.0Q638 671 620.0 661.5Q602 652 584 652Q565 652 547.5 661.5Q530 671 520.0 689.0Q510 707 510.0 726.0Q510 745 519.5 762.5Q529 780 547.0 790.0Q565 800 584 800Q591 800 599 799ZM1028 1548 1143 1521 1239 800Q1244 801 1249 801Q1268 801 1286.5 791.0Q1305 781 1314.5 763.5Q1324 746 1324.0 727.0Q1324 708 1313.5 690.0Q1303 672 1285.5 662.5Q1268 653 1249 653Q1231 653 1213.0 662.5Q1195 672 1185.0 690.0Q1175 708 1175.0 727.0Q1175 746 1185.0 763.5Q1195 781 1213 791Q1221 796 1228 798ZM870 1556H970L922 722Q941 722 957 712Q974 702 984.5 684.5Q995 667 995 647Q995 628 984.0 610.5Q973 593 956.0 583.0Q939 573 920 573Q902 573 883.5 583.0Q865 593 855.5 610.5Q846 628 846 647Q846 667 855.5 684.5Q865 702 884 712Q898 720 913 722ZM1210 1528 1314 1486 1480 996Q1491 999 1502 999Q1521 999 1538.5 988.5Q1556 978 1566.0 961.0Q1576 944 1576 924Q1576 905 1565.5 887.0Q1555 869 1538.0 859.5Q1521 850 1502 850Q1482 850 1464.5 859.5Q1447 869 1437.5 887.0Q1428 905 1428 924Q1428 944 1437.5 961.0Q1447 978 1465 989Q1469 991 1472 993Z",
+          rook: "M776 554H1053V709H1224V554H1494V716H1379V860L1287 1010V1595L1379 1744V1887H1494V2050H341V1887H456V1744L549 1592H550V1011H549L456 860V716H341V554H606V709H776ZM1439 1994V1939H397V1994ZM1239 992 1321 861V766H515V861L597 992ZM597 1642 524 1758V1886H1312V1758L1238 1642ZM1238 1590V1045L1239 1043H597V1590Z",
+          bishop:
+            "M715 1644Q684 1591 684 1534Q684 1474 716 1421Q724 1404 735 1390Q675 1352 639 1289Q598 1217 597 1137V1133Q598 1053 639 980Q682 905 760 863Q788 849 818 839Q792 821 775 792Q753 753 753 712Q753 669 775.5 631.5Q798 594 837.0 573.0Q876 552 918 552Q959 552 998.0 573.0Q1037 594 1059.5 631.5Q1082 669 1082 712Q1082 753 1061 792Q1045 821 1019 840Q1047 849 1076 863Q1153 905 1197 980Q1239 1053 1240 1133V1137Q1239 1217 1197 1289Q1160 1351 1102 1389Q1113 1404 1121 1421Q1152 1474 1152 1534Q1152 1592 1120 1646Q1118 1649 1116 1653L1398 2048H438L709 1644ZM977 1310V1186H1149V1078H977V954H859V1078H687V1186H859V1310ZM1021 1644Q1081 1599 1081 1526Q1081 1483 1058.5 1444.0Q1036 1405 997.5 1384.5Q959 1364 917.0 1364.0Q875 1364 836.5 1384.5Q798 1405 775.5 1444.0Q753 1483 753 1526Q753 1590 816 1644L594 1984H1244ZM918 599Q889 599 863.0 612.5Q837 626 822.0 652.5Q807 679 807.0 708.0Q807 737 821.5 763.5Q836 790 862.5 804.0Q889 818 918.0 818.0Q947 818 974.0 804.0Q1001 790 1015.5 763.5Q1030 737 1030.0 708.0Q1030 679 1015.0 652.5Q1000 626 973.0 612.5Q946 599 918 599Z",
+          knight:
+            "M798 792Q802 784 802 773Q802 752 791.0 730.5Q780 709 780 695Q780 646 850 552Q972 656 972 759Q972 785 964 812Q1454 1135 1499 2048H529Q516 1992 516 1934Q516 1774 713.0 1626.0Q910 1478 910 1414Q910 1414 910 1408Q820 1523 764 1526Q718 1668 560 1686L551 1664L507 1694Q368 1648 337 1568Q415 1319 415 1127Q415 1097 413 1069Q461 960 533 838Q512 806 508.5 796.5Q505 787 505 782Q505 755 538 645Q642 672 696 792ZM534 1069Q571 1006 667 1006H673Q630 1052 630 1087Q630 1136 561 1136H540Q532 1136 528 1106V1091ZM522 1491 529 1526Q529 1578 457 1593H447Q419 1593 419 1563V1540Q460 1491 522 1491ZM676 812Q641 716 564 678Q539 740 539 777Q539 804 553.5 820.5Q568 837 568 855Q568 871 557 886Q498 983 454 1082Q458 1126 458 1170Q458 1367 384 1559Q409 1635 512 1659L609 1587L574 1661Q709 1651 738 1507Q843 1503 925 1330Q936 1360 936 1390Q936 1510 745.0 1648.0Q554 1786 554 1911Q554 1965 566 2017L1441 2016Q1402 1193 908 813Q909 813 909 812H905Q936 802 936 759Q936 747 929.5 707.5Q923 668 846 594Q815 668 815 709Q815 728 824.0 744.5Q833 761 833 780Q833 797 825 812Z",
+          pawn: "M917 1355Q974 1355 1024.5 1327.0Q1075 1299 1103.0 1249.0Q1131 1199 1131.0 1143.0Q1131 1087 1102.5 1035.5Q1074 984 1023.0 957.0Q972 930 917 930Q863 930 812.5 957.0Q762 984 732.5 1035.5Q703 1087 703.0 1143.0Q703 1199 732.0 1249.0Q761 1299 811.5 1327.0Q862 1355 917 1355ZM858 714Q858 730 866.0 743.5Q874 757 888.0 764.5Q902 772 917 772Q933 772 947.0 764.5Q961 757 969.0 743.5Q977 730 977 714Q977 699 969.0 685.0Q961 671 946.5 663.0Q932 655 917 655Q903 655 888.5 663.0Q874 671 866.0 685.0Q858 699 858 714ZM1461 2048V2049H398V2048L315 2049Q304 1992 304 1934Q304 1774 386.5 1627.5Q469 1481 615 1403Q653 1382 693 1367Q663 1338 642 1300Q600 1225 600 1143Q600 1060 642.5 984.5Q685 909 762 867Q789 853 818 843Q792 824 777 795Q754 756 754.0 714.0Q754 672 776.0 633.5Q798 595 837.0 574.0Q876 553 917 553Q957 553 996.0 574.0Q1035 595 1057.5 633.5Q1080 672 1080.0 714.0Q1080 756 1059 795Q1042 824 1017 844Q1044 853 1074 867Q1149 909 1192.0 984.5Q1235 1060 1235 1143Q1235 1225 1194 1300Q1172 1338 1142 1367Q1180 1383 1218 1403Q1365 1481 1448.0 1627.5Q1531 1774 1531 1934Q1531 1992 1519 2049ZM1427 1917Q1423 1792 1359 1679Q1290 1558 1167.5 1492.5Q1045 1427 917 1427Q788 1427 665.5 1492.5Q543 1558 476 1679Q411 1792 407 1917Z",
+        };
+
+        const pieces = (() => {
+          const ns = "http://www.w3.org/2000/svg";
+          const svg = document.createElementNS(ns, "svg");
+          svg.setAttribute("width", "0");
+          svg.setAttribute("height", "0");
+          svg.style.position = "absolute";
+          document.body.append(svg);
+          const make = (d) => {
+            const el = document.createElementNS(ns, "path");
+            el.setAttribute("d", d);
+            svg.append(el);
+            return el;
+          };
+          const shapes = {};
+          for (const [name, d] of Object.entries(PIECE_PATHS)) {
+            const box = make(d).getBBox();
+            const scale = 1 / Math.max(box.width, box.height);
+            const ox = box.x + box.width / 2;
+            const oy = box.y + box.height / 2;
+            const norm = (pt) => ({
+              x: (pt.x - ox) * scale,
+              y: (pt.y - oy) * scale,
+            });
+            const subs = d.split(/(?=M)/).filter((part) => part.trim());
+            const contours = subs.map((part) => {
+              const el = make(part);
+              const length = el.getTotalLength();
+              const steps = Math.max(10, Math.round(length / 10));
+              return {
+                length,
+                points: Array.from({ length: steps + 1 }, (_, k) =>
+                  norm(el.getPointAtLength((length * k) / steps)),
+                ),
+                el,
+              };
+            });
+            const outer = contours.reduce((a, b) =>
+              b.length > a.length ? b : a,
+            );
+            const r = rng(name.length * 97 + name.charCodeAt(0));
+            const count = name === "pawn" ? 9 : 13;
+            const stars = Array.from({ length: count }, (_, i) => {
+              const at = ((i + 0.15 + r() * 0.5) / count) * outer.length;
+              return {
+                ...norm(outer.el.getPointAtLength(at)),
+                mag: 0.35 + 0.65 * r(),
+              };
+            });
+            const brightest = stars.reduce((a, b) => (b.mag > a.mag ? b : a));
+            brightest.mag = 1.25;
+            shapes[name] = {
+              stars,
+              outline: contours.map((c) => c.points),
+            };
+          }
+          svg.remove();
+          return shapes;
+        })();
+
+        const PIECE_NAMES = {
+          king: "The King",
+          queen: "The Queen",
+          rook: "The Rook",
+          bishop: "The Bishop",
+          knight: "The Knight",
+          pawn: "The Pawn",
+        };
+
+        // A piece constellation in the plane: stars pop in along the
+        // outline, a spark draws the lines, then the atlas figure glows in.
+        function pieceConstellation(ctx, t, name, cx, cy, size, o = {}) {
+          const shape = pieces[name];
+          const at = (p) => [cx + p.x * size, cy + p.y * size];
+          const starsIn = o.starsIn ?? 0;
+          const linesIn = o.linesIn ?? 0.6;
+          const figureIn = o.figureIn ?? 2.0;
+          const fade = o.fade ?? 1;
+          const n = shape.stars.length;
+          // The atlas figure: a brass outline, a faint fill, shimmer.
+          const fig = seg(t, figureIn, figureIn + 1.2) * fade;
+          if (fig > 0) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = rgba(C.brass, 0.42 * fig);
+            ctx.fillStyle = rgba(C.teal, 0.07 * fig);
+            for (const contour of shape.outline) {
+              ctx.beginPath();
+              contour.forEach((p, i) => {
+                const [x, y] = at(p);
+                if (i) ctx.lineTo(x, y);
+                else ctx.moveTo(x, y);
+              });
+              ctx.fill();
+              ctx.stroke();
+            }
+            ctx.restore();
+            const outer = shape.outline.reduce((a, b) =>
+              b.length > a.length ? b : a,
+            );
+            for (let k = 0; k < 6; k++) {
+              const phase = (t * 0.18 + k / 6) % 1;
+              const p = outer[Math.floor(phase * (outer.length - 1))];
+              const [x, y] = at(p);
+              glint(
+                ctx,
+                x,
+                y,
+                5,
+                0.8 * fig * Math.sin(phase * Math.PI * 6) ** 2,
+                C.brass,
+                t * 2 + k,
+              );
+            }
+          }
+          // Lines, drawn star to star with a travelling spark.
+          const lines = seg(t, linesIn, linesIn + 1.4);
+          ctx.save();
+          ctx.setLineDash([7, 9]);
+          ctx.lineWidth = 2;
+          for (let i = 0; i < n; i++) {
+            const local = clamp(lines * n - i);
+            if (local <= 0) continue;
+            const [x1, y1] = at(shape.stars[i]);
+            const [x2, y2] = at(shape.stars[(i + 1) % n]);
+            const hx = lerp(x1, x2, local);
+            const hy = lerp(y1, y2, local);
+            ctx.strokeStyle = rgba(C.ivory, 0.5 * fade);
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(hx, hy);
+            ctx.stroke();
+            if (local < 1) glint(ctx, hx, hy, 7, fade, C.brass, t * 6);
+          }
+          ctx.restore();
+          // Stars.
+          shape.stars.forEach((s, i) => {
+            const pop = seg(t, starsIn + i * 0.07, starsIn + 0.3 + i * 0.07);
+            if (pop <= 0) return;
+            const [x, y] = at(s);
+            const tw = 0.75 + 0.25 * Math.sin(t * (3 + i) + i);
+            dot(
+              ctx,
+              x,
+              y,
+              (2 + s.mag * 3.5) * easeBack(pop),
+              s.mag > 1 ? C.brass : C.ivory,
+              fade,
+            );
+            glint(
+              ctx,
+              x,
+              y,
+              (4 + s.mag * 8) * tw,
+              fade * (pop < 1 ? 1 : 0.55 + 0.45 * tw),
+              s.mag > 1 ? C.brass : C.ivory,
+              t * 0.6 + i,
+            );
+          });
+          if (o.label)
+            text(
+              ctx,
+              PIECE_NAMES[name],
+              cx,
+              cy + size * 0.62,
+              'italic 400 54px "Newsreader", Georgia, serif',
+              C.brass,
+              seg(t, figureIn + 0.6, figureIn + 1.4) * fade,
+            );
+        }
+
+        // The same constellations placed on the globe: each piece is laid
+        // on a patch of the sphere around (lat, lon).
+        const globePieces = [
+          ["knight", 0.3, 0.2],
+          ["rook", -0.25, 1.75],
+          ["queen", 0.32, 3.2],
+          ["king", -0.18, 4.6],
+          ["bishop", 0.12, 5.6],
+        ].map(([name, lat, lon]) => {
+          const size = 0.62;
+          const centre = {
+            x: Math.cos(lat) * Math.cos(lon),
+            y: Math.sin(lat),
+            z: Math.cos(lat) * Math.sin(lon),
+          };
+          const east = { x: -Math.sin(lon), y: 0, z: Math.cos(lon) };
+          const north = {
+            x: -Math.sin(lat) * Math.cos(lon),
+            y: Math.cos(lat),
+            z: -Math.sin(lat) * Math.sin(lon),
+          };
+          const place = (p) => {
+            const u = p.x * size;
+            const v = -p.y * size;
+            const x = centre.x + east.x * u + north.x * v;
+            const y = centre.y + east.y * u + north.y * v;
+            const z = centre.z + east.z * u + north.z * v;
+            const m = Math.hypot(x, y, z);
+            return { x: x / m, y: y / m, z: z / m, mag: p.mag };
+          };
+          return {
+            name,
+            stars: pieces[name].stars.map(place),
+            outline: pieces[name].outline.map((c) =>
+              c.filter((_, i) => i % 2 === 0).map(place),
+            ),
+          };
+        });
+
+        // 2. Dome rise and title: the celestial dome rises, star trails
+        // wheel overhead, and the name lights letter by letter.
+        function title(ctx, t, opts) {
+          backdrop(ctx, t, seg(t, 0, 0.8));
+          trails(ctx, t, W / 2, -120, seg(t, 0.2, 1.6));
+          const R = 1.05 * W;
+          const rise = easeOut(seg(t, 0.1, 2.2));
+          const cy = H + R - lerp(-40, 430, rise);
+          globe(ctx, {
+            cx: W / 2,
+            cy,
+            R,
+            a: 0.8 + t * 0.07,
+            b: -1.0,
+            t,
+            reveal: seg(t, 0.2, 1.4),
+          });
+          rimDust(
+            ctx,
+            W / 2,
+            cy,
+            R,
+            t - 0.3,
+            31,
+            -Math.PI * 0.75,
+            -Math.PI * 0.25,
+            360,
+            5,
+          );
+          flare(
+            ctx,
+            W / 2,
+            cy - R,
+            1300,
+            0.9 * Math.sin(seg(t, 0.9, 2.6) * Math.PI),
+          );
+          meteor(ctx, t, 3.4, 0.7, 260, 90, 0.32, 1000, C.ivory);
+
+          pieceConstellation(ctx, t, "rook", 300, 300, 330, {
+            starsIn: 2.4,
+            linesIn: 2.9,
+            figureIn: 3.9,
+            fade: 0.85,
+          });
+          pieceConstellation(ctx, t, "knight", 1620, 290, 340, {
+            starsIn: 2.7,
+            linesIn: 3.2,
+            figureIn: 4.2,
+            fade: 0.85,
+          });
+
+          // The name, letter by letter, each lit by a sparkle.
+          ctx.save();
+          ctx.font = '600 176px "Newsreader", Georgia, serif';
+          if ("letterSpacing" in ctx) ctx.letterSpacing = "-2px";
+          const letters = [...opts.title];
+          const widths = letters.map((ch) => ctx.measureText(ch).width);
+          const total = widths.reduce((s, w) => s + w, 0);
+          let x = W / 2 - total / 2;
+          letters.forEach((ch, i) => {
+            const k = seg(t, 1.5 + i * 0.09, 2.0 + i * 0.09);
+            const y = 480 + (1 - easeBack(k)) * 40;
+            ctx.save();
+            ctx.shadowColor = rgba(C.brass, 0.55 * k);
+            ctx.shadowBlur = 44;
+            ctx.fillStyle = rgba(C.ivory, k);
+            ctx.textAlign = "left";
+            ctx.fillText(ch, x, y);
+            ctx.restore();
+            const pop = seg(t, 1.5 + i * 0.09, 1.9 + i * 0.09);
+            if (pop > 0 && pop < 1)
+              glint(
+                ctx,
+                x + widths[i] * 0.7,
+                y - 120,
+                16 * Math.sin(pop * Math.PI),
+                1,
+                i % 3 ? C.ivory : C.brass,
+                pop * 4,
+              );
+            x += widths[i];
+          });
+          ctx.restore();
+          text(
+            ctx,
+            opts.line,
+            W / 2,
+            566,
+            'italic 400 50px "Newsreader", Georgia, serif',
+            C.brass,
+            seg(t, 2.7, 3.4),
+          );
+          text(
+            ctx,
+            opts.small,
+            W / 2,
+            1018,
+            '500 24px "DM Sans", system-ui, sans-serif',
+            C.ivory,
+            0.75 * seg(t, 3.2, 4.0),
+            3,
+          );
+        }
+
+        // 3. Sparkle field: a seamless loop. Every period divides the loop.
+        function sparkleField(ctx, t, dur, seed, count) {
+          const r = rng(seed);
+          for (let i = 0; i < count; i++) {
+            const x = 60 + r() * (W - 120);
+            const y = 40 + r() * (H - 80);
+            const cycles = 1 + Math.floor(r() * 3);
+            const phase = r() * TAU;
+            const size = 3 + Math.pow(r(), 2) * 16;
+            const color = pickColor(r);
+            const orbit = 4 + r() * 10;
+            const wave = Math.sin(phase + (TAU * cycles * t) / dur);
+            const a = Math.pow(Math.max(0, wave), 5);
+            const ox = Math.cos(phase + (TAU * t) / dur) * orbit;
+            const oy = Math.sin(phase + (TAU * t) / dur) * orbit;
+            dot(
+              ctx,
+              x + ox,
+              y + oy,
+              1.2,
+              color,
+              0.25 + 0.35 * (wave * 0.5 + 0.5),
+            );
+            glint(
+              ctx,
+              x + ox,
+              y + oy,
+              size * (0.5 + a * 0.5),
+              a,
+              color,
+              (TAU * t) / dur / 4 + phase,
+            );
+          }
+          // One shooting star, inside the loop so it repeats cleanly.
+          meteor(ctx, t, 1.2, 0.8, 300, 140, 0.42, 1100, C.ivory);
+        }
+
+        // 4. Sparkle burst: a flash, a ring, sparks flying out, and
+        // glitter that drifts down.
+        function burst(ctx, t, cx, cy, scale = 1, seed = 41) {
+          const r = rng(seed);
+          const flash = Math.max(0, 1 - t / 0.4);
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          soft(ctx, cx, cy, 260 * scale, C.brass, 0.5 * flash);
+          ctx.restore();
+          glint(
+            ctx,
+            cx,
+            cy,
+            34 * scale * easeOut(seg(t, 0, 0.12)) * (0.4 + flash),
+            flash,
+            C.ivory,
+            t,
+          );
+          for (const [delay, color] of [
+            [0, C.brass],
+            [0.12, C.jade],
+          ]) {
+            const ring = seg(t - delay, 0, 0.8);
+            if (ring <= 0 || ring >= 1) continue;
+            ctx.strokeStyle = rgba(color, 0.7 * (1 - ring));
+            ctx.lineWidth = 4 * (1 - ring) + 0.5;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 20 + 230 * scale * easeOut(ring), 0, TAU);
+            ctx.stroke();
+          }
+          for (let i = 0; i < 46; i++) {
+            const angle = (i / 46) * TAU + r() * 0.3;
+            const dist = (110 + r() * 260) * scale;
+            const life = 0.8 + r() * 0.9;
+            const age = clamp(t / life);
+            const color = pickColor(r);
+            const size = (4 + r() * 10) * scale;
+            const fall = (40 + r() * 120) * scale;
+            if (age >= 1) continue;
+            const d = dist * easeOut(age);
+            const tw = 0.55 + 0.45 * Math.sin(age * 24 + i);
+            glint(
+              ctx,
+              cx + Math.cos(angle) * d,
+              cy + Math.sin(angle) * d + fall * age * age,
+              size * (1 - age * 0.5),
+              (1 - age) * tw,
+              color,
+              age * 4,
+            );
+          }
+        }
+
+        // 5. Star ignite: each constellation line draws with a travelling
+        // spark, then the found idea's star lights.
+        const constellation = [
+          [500, 640],
+          [750, 480],
+          [980, 580],
+          [1190, 410],
+          [1440, 540],
+        ];
+        function ignite(
+          ctx,
+          t,
+          points = constellation,
+          litIndex = 3,
+          label = "",
+        ) {
+          const lines = seg(t, 0.15, 1.05);
+          ctx.save();
+          ctx.setLineDash([8, 10]);
+          ctx.lineWidth = 2.2;
+          for (let i = 0; i < points.length - 1; i++) {
+            const local = clamp(lines * (points.length - 1) - i);
+            if (local <= 0) continue;
+            const [x1, y1] = points[i];
+            const [x2, y2] = points[i + 1];
+            ctx.strokeStyle = rgba(C.ivory, 0.4);
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            const hx = lerp(x1, x2, local);
+            const hy = lerp(y1, y2, local);
+            ctx.lineTo(hx, hy);
+            ctx.stroke();
+            if (local < 1) glint(ctx, hx, hy, 8, 1, C.brass, t * 6);
+          }
+          ctx.restore();
+          points.forEach(([x, y], i) => {
+            if (i === litIndex) return;
+            const show = seg(t, 0.05 + i * 0.18, 0.3 + i * 0.18);
+            dot(ctx, x, y, 7 * easeBack(show), C.ivory, 0.7 * show);
+            if (show > 0 && show < 1)
+              glint(ctx, x, y, 9, Math.sin(show * Math.PI), C.ivory, show);
+          });
+          const [lx, ly] = points[litIndex];
+          const lit = seg(t, 1.15, 1.55);
+          dot(ctx, lx, ly, 7, C.ivory, 0.6 * seg(t, 0.55, 0.75) * (1 - lit));
+          if (lit > 0) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            soft(ctx, lx, ly, 220, C.brass, 0.4 * lit);
+            // Slow rays turning behind the star.
+            ctx.translate(lx, ly);
+            ctx.rotate(t * 0.25);
+            for (let i = 0; i < 12; i++) {
+              const g = ctx.createLinearGradient(0, 0, 340, 0);
+              g.addColorStop(0, rgba(C.brass, 0.18 * lit));
+              g.addColorStop(1, rgba(C.brass, 0));
+              ctx.fillStyle = g;
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(340, -10);
+              ctx.lineTo(340, 10);
+              ctx.closePath();
+              ctx.fill();
+              ctx.rotate(TAU / 12);
+            }
+            ctx.restore();
+            dot(ctx, lx, ly, 14 * easeBack(lit), C.brass, 1);
+            glint(
+              ctx,
+              lx,
+              ly,
+              22 + 5 * Math.sin(t * 3),
+              lit,
+              C.brass,
+              0.2 + t * 0.2,
+            );
+            burst(ctx, t - 1.15, lx, ly, 0.85, 43);
+          }
+          if (label)
+            text(
+              ctx,
+              label,
+              lx,
+              ly + 100,
+              '500 36px "DM Sans", system-ui, sans-serif',
+              C.ivory,
+              seg(t, 1.6, 2.1),
+              1,
+            );
+        }
+
+        // Rook as a companion who speaks. The 3D Rook pops in, floats,
+        // and his lantern eyes glow with his voice: the envelope is the
+        // loudness of a recorded line, one value per frame (rook-voice.mjs
+        // sets it from an audio file). Each syllable onset sends a brass
+        // ripple carrying stars.
+        const rookImage = new Image();
+        rookImage.src = "../../src/assets/brand/rook.webp";
+        const rookReady = rookImage.decode().catch(() => undefined);
+
+        function demoEnvelope() {
+          const r = rng(91);
+          const n = Math.round(3.4 * 60);
+          const env = new Array(n).fill(0);
+          let i = 0;
+          while (i < n) {
+            const syllable = 7 + Math.floor(r() * 9);
+            const amp = 0.45 + 0.55 * r();
+            for (let k = 0; k < syllable && i + k < n; k++)
+              env[i + k] = amp * Math.sin((Math.PI * k) / syllable);
+            i += syllable + (r() < 0.22 ? 10 + Math.floor(r() * 16) : 2);
+          }
+          return env;
+        }
+
+        const voice = {
+          env: demoEnvelope(),
+          fps: 60,
+          lead: 0.6,
+          tail: 0.6,
+          x: 300,
+          y: 1010,
+          height: 460,
+        };
+        const voiceDuration = () =>
+          voice.lead + voice.env.length / voice.fps + voice.tail;
+        const level = (t) => {
+          const i = Math.floor((t - voice.lead) * voice.fps);
+          if (i < 0 || i >= voice.env.length) return 0;
+          // A little lookback so the glow eases down between syllables.
+          let v = 0;
+          for (let k = 0; k < 4; k++)
+            v = Math.max(v, (voice.env[i - k] ?? 0) * (1 - k * 0.2));
+          return clamp(v);
+        };
+        const onsets = () => {
+          const out = [];
+          let quiet = true;
+          voice.env.forEach((v, i) => {
+            if (quiet && v > 0.35) {
+              out.push(voice.lead + i / voice.fps);
+              quiet = false;
+            } else if (v < 0.18) quiet = true;
+          });
+          return out;
+        };
+
+        function rookVoice(ctx, t) {
+          const D = voiceDuration();
+          const pop = easeBack(seg(t, 0, 0.5));
+          const out = seg(t, D - 0.45, D);
+          const scale = pop * (1 - easeIn(out));
+          if (scale <= 0.001) return;
+          const g = level(t);
+          const bob = Math.sin(t * 2.6) * 6 * (1 - out);
+          const h = voice.height * (1 + 0.025 * g);
+          const w =
+            (h * rookImage.naturalWidth) / rookImage.naturalHeight || h * 0.59;
+          const cx = voice.x;
+          const base = voice.y + bob;
+          // Jade halo behind him.
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          soft(
+            ctx,
+            cx,
+            base - h * 0.55,
+            h * 0.7 * scale,
+            C.jade,
+            (0.16 + 0.22 * g) * scale,
+          );
+          ctx.restore();
+          // Ripples from his crown, one per syllable onset.
+          const head = [cx, base - h * scale * 0.86];
+          onsets().forEach((born, n) => {
+            const age = (t - born) / 1.2;
+            if (age < 0 || age > 1) return;
+            const radius = 40 + 300 * easeOut(age);
+            const a = (1 - age) * 0.8 * scale;
+            ctx.strokeStyle = rgba(C.brass, a);
+            ctx.lineWidth = 2.2 * (1 - age) + 0.6;
+            ctx.beginPath();
+            ctx.arc(head[0], head[1], radius, Math.PI * 1.12, Math.PI * 1.88);
+            ctx.stroke();
+            for (let k = 0; k < 3; k++) {
+              const ang = Math.PI * (1.25 + 0.25 * k) + Math.sin(n + k) * 0.08;
+              glint(
+                ctx,
+                head[0] + Math.cos(ang) * radius,
+                head[1] + Math.sin(ang) * radius,
+                5 + 3 * (1 - age),
+                a,
+                k === 1 ? C.ivory : C.brass,
+                age * 3 + k,
+              );
+            }
+          });
+          // Rook himself.
+          ctx.save();
+          ctx.translate(cx, base);
+          ctx.rotate((1 - pop) * -0.25 + out * 0.4);
+          ctx.scale(scale, scale);
+          ctx.shadowColor = "rgba(0,0,0,0.55)";
+          ctx.shadowBlur = 30;
+          ctx.shadowOffsetY = 14;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(rookImage, -w / 2, -h, w, h);
+          ctx.shadowColor = "transparent";
+          // Lantern eyes: the original's positions, glowing with the voice.
+          for (const ex of [0.43, 0.58]) {
+            const x = -w / 2 + w * ex;
+            const y = -h + h * 0.22;
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            soft(ctx, x, y, w * (0.07 + 0.16 * g), "#ffcf5a", 0.35 + 0.6 * g);
+            ctx.restore();
+            ctx.fillStyle = rgba("#fff3b0", 0.75 + 0.25 * g);
+            ctx.beginPath();
+            ctx.ellipse(
+              x,
+              y,
+              w * 0.026,
+              h * 0.015 * (0.8 + 0.4 * g),
+              0,
+              0,
+              TAU,
+            );
+            ctx.fill();
+          }
+          ctx.restore();
+          // Motes rising while he speaks.
+          const r = rng(97);
+          for (let i = 0; i < 26; i++) {
+            const born = voice.lead + r() * (D - voice.lead - voice.tail);
+            const life = 1 + r() * 0.8;
+            const age = (t - born) / life;
+            const dx = (r() - 0.5) * w * 1.4;
+            const size = 3 + r() * 6;
+            if (age < 0 || age > 1) continue;
+            glint(
+              ctx,
+              cx + dx + Math.sin(age * 5 + i) * 10,
+              base - h * 0.4 - age * 220,
+              size,
+              Math.sin(age * Math.PI) * (0.3 + 0.7 * level(born)) * scale,
+              i % 3 ? C.brass : C.ivory,
+              age * 2,
+            );
+          }
+          // Entrance and exit sparkle.
+          burst(ctx, t - 0.05, cx, base - h * 0.5, 0.8, 99);
+          if (out > 0)
+            glint(
+              ctx,
+              head[0],
+              head[1],
+              22 * Math.sin(out * Math.PI),
+              Math.sin(out * Math.PI),
+              C.brass,
+              out * 4,
+            );
+        }
+
+        // 6. Board to sky: the board's squares lift, trailing dust, and
+        // settle as stars; the found idea lights.
+        const boardTargets = (() => {
+          const r = rng(51);
+          return Array.from({ length: 64 }, () => [
+            100 + r() * (W - 200),
+            60 + Math.pow(r(), 1.2) * 620,
+          ]);
+        })();
+        function boardToSky(ctx, t) {
+          const size = 640;
+          const sq = size / 8;
+          const bx = (W - size) / 2;
+          const by = (H - size) / 2 + 40;
+          const pickIdx = [10, 27, 36, 45, 53];
+          const r = rng(52);
+          for (let i = 0; i < 64; i++) {
+            const file = i % 8;
+            const rank = Math.floor(i / 8);
+            const light = (file + rank) % 2 === 0;
+            const delay = r() * 0.5 + (7 - rank) * 0.04;
+            const k = easeInOut(seg(t, 0.4 + delay, 1.6 + delay));
+            const sx = bx + file * sq + sq / 2;
+            const sy = by + rank * sq + sq / 2;
+            const chosen = pickIdx.indexOf(i);
+            const [tx, ty] =
+              chosen >= 0 ? constellation[chosen] : boardTargets[i];
+            const pos = (kk) => [
+              lerp(sx, tx, kk),
+              lerp(sy, ty, kk) - Math.sin(kk * Math.PI) * 160,
+            ];
+            const [x, y] = pos(k);
+            // Dust behind each flying square.
+            if (k > 0.02 && k < 0.98)
+              for (let j = 1; j <= 6; j++) {
+                const [dx, dy] = pos(Math.max(0, k - j * 0.035));
+                dot(
+                  ctx,
+                  dx,
+                  dy,
+                  2.2 - j * 0.3,
+                  j % 2 ? C.brass : C.ivory,
+                  0.5 * (1 - j / 7),
+                );
+              }
+            const s = lerp(sq, 7, k);
+            ctx.fillStyle =
+              k < 0.55 ? (light ? "#e3dcc6" : "#7a9a8c") : C.ivory;
+            ctx.globalAlpha = lerp(1, chosen >= 0 ? 0.9 : 0.55, k);
+            ctx.beginPath();
+            ctx.roundRect(x - s / 2, y - s / 2, s, s, lerp(2, s / 2, k));
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            const land = seg(k, 0.92, 1);
+            if (land > 0 && land < 1)
+              glint(ctx, x, y, 8, Math.sin(land * Math.PI), C.ivory, i);
+            if (k >= 1 && chosen < 0)
+              glint(
+                ctx,
+                x,
+                y,
+                4,
+                Math.pow(Math.max(0, Math.sin(t * 3 + i)), 8),
+                C.ivory,
+                t,
+              );
+          }
+          if (t > 2.2) ignite(ctx, t - 2.2 + 0.95, constellation, 3, "");
+        }
+
+        // 7. Callouts: a star at the anchor, a brass leader line, and a
+        // label that types on.
+        function callout(ctx, t, dur, label, color) {
+          const x0 = 150;
+          const y0 = 900;
+          const out = seg(t, dur - 0.4, dur);
+          const alpha = 1 - out;
+          glint(
+            ctx,
+            x0,
+            y0,
+            10 + 3 * Math.sin(t * 4),
+            alpha * seg(t, 0, 0.15),
+            color,
+            t,
+          );
+          const len = 90 * easeOut(seg(t, 0.1, 0.4));
+          ctx.strokeStyle = rgba(C.brass, alpha);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x0 + 14, y0);
+          ctx.lineTo(x0 + 14 + len, y0);
+          ctx.stroke();
+          ctx.save();
+          ctx.font = '700 30px "DM Sans", system-ui, sans-serif';
+          if ("letterSpacing" in ctx) ctx.letterSpacing = "5px";
+          const shown = Math.round(label.length * seg(t, 0.35, 0.95));
+          const full = ctx.measureText(label).width;
+          const boxX = x0 + 14 + 90 + 10;
+          const box = seg(t, 0.3, 0.45);
+          if (box > 0) {
+            ctx.fillStyle = rgba(C.night, 0.8 * alpha * box);
+            ctx.strokeStyle = rgba(color, 0.9 * alpha * box);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(boxX, y0 - 30, (full + 44) * easeOut(box), 60, 8);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.fillStyle = rgba(color, alpha);
+          ctx.textBaseline = "middle";
+          ctx.fillText(label.slice(0, shown), boxX + 22, y0 + 2);
+          const typed = ctx.measureText(label.slice(0, shown)).width;
+          ctx.restore();
+          if (shown > 0 && shown < label.length)
+            glint(ctx, boxX + 22 + typed + 6, y0, 6, alpha, color, t * 5);
+        }
+
+        const CALLOUTS = [
+          ["callout-stockfish", "STOCKFISH · ON DEVICE", C.ivory],
+          [
+            "callout-nano",
+            "GEMINI NANO · ON DEVICE · PREFER_ON_DEVICE",
+            C.jade,
+          ],
+          ["callout-flash", "GEMINI FLASH · CLOUD · ONLY_IN_CLOUD", C.brass],
+          [
+            "callout-calculate",
+            "SEE IT FIRST · NANO HEARS IT · STOCKFISH CHECKS IT",
+            C.jade,
+          ],
+          ["callout-offline", "NO NETWORK · STILL UNDERSTOOD", C.jade],
+          ["callout-sync", "FIREBASE AUTH · FIRESTORE · APP CHECK", C.brass],
+          ["callout-rejected", "REJECTED · COUNT NOT IN THE PACKET", C.coral],
+        ];
+
+        const assets = {
+          "observatory-swipe": {
+            duration: 1.8,
+            alpha: true,
+            note: "Transition. Cut between shots at 0.9 s, where the globe covers the frame.",
+            render: (ctx, t) => swipe(ctx, t, 1.8),
+          },
+          "title-dome": {
+            duration: 7,
+            alpha: false,
+            note: "Opening title (shot 2's title card) or end card (shot 12).",
+            render: (ctx, t) =>
+              title(ctx, t, {
+                title: "ChessCue",
+                line: "Learn from your own games.",
+                small:
+                  "BUILT WITH FIREBASE AI LOGIC · GEMINI NANO · GEMINI FLASH · STOCKFISH",
+              }),
+          },
+          "sparkle-field-loop": {
+            duration: 4,
+            alpha: true,
+            note: "Seamless 4 s loop. Lay over Sky, the end card or the title.",
+            render: (ctx, t) => sparkleField(ctx, t, 4, 61, 130),
+          },
+          "sparkle-burst": {
+            duration: 1.8,
+            alpha: true,
+            note: "Centred on the frame; move it onto the button click or Calculated ✨.",
+            render: (ctx, t) => burst(ctx, t, W / 2, H / 2, 1.2),
+          },
+          "star-ignite": {
+            duration: 3.2,
+            alpha: true,
+            note: "A constellation draws and the found idea's star lights (shot 11).",
+            render: (ctx, t) =>
+              ignite(ctx, t, constellation, 3, "Attack two targets"),
+          },
+          "board-to-sky": {
+            duration: 4.6,
+            alpha: true,
+            note: "The board's squares lift into the sky; the idea lights (shot 11).",
+            render: (ctx, t) => boardToSky(ctx, t),
+          },
+        };
+        // The app's observatory backdrop: the title's sky without words.
+        assets["observatory-backdrop"] = {
+          duration: 6,
+          alpha: false,
+          note: "Still for src/assets/brand/observatory.webp: export the last frame.",
+          render: (ctx, t) => title(ctx, t, { title: "", line: "", small: "" }),
+        };
+        assets["rook-voice"] = {
+          get duration() {
+            return Math.round(voiceDuration() * 100) / 100;
+          },
+          alpha: true,
+          note: "Rook speaking a line: pops in, lanterns glow with his voice, ripples and motes. rook-voice.mjs drives it from a recorded line.",
+          render: (ctx, t) => rookVoice(ctx, t),
+        };
+        for (const name of ["knight", "rook", "queen", "king"])
+          assets[`constellation-${name}`] = {
+            duration: 5,
+            alpha: true,
+            note: `The ${name} traced in stars; the atlas figure and its name glow in.`,
+            render: (ctx, t) =>
+              pieceConstellation(ctx, t, name, W / 2, H / 2 - 40, 640, {
+                starsIn: 0.1,
+                linesIn: 0.9,
+                figureIn: 2.5,
+                label: true,
+              }),
+          };
+        for (const [id, label, color] of CALLOUTS)
+          assets[id] = {
+            duration: 3,
+            alpha: true,
+            note: "Callout, lower left. Move it beside its subject.",
+            render: (ctx, t) => callout(ctx, t, 3, label, color),
+          };
+
+        const canvas = document.querySelector("canvas");
+        const ctx = canvas.getContext("2d");
+        function draw(id, t) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalAlpha = 1;
+          ctx.globalCompositeOperation = "source-over";
+          ctx.clearRect(0, 0, W, H);
+          assets[id].render(ctx, t);
+        }
+
+        window.motion = {
+          assets: Object.fromEntries(
+            Object.entries(assets).map(([id, a]) => [
+              id,
+              { duration: a.duration, alpha: a.alpha, note: a.note },
+            ]),
+          ),
+          ready: Promise.all([document.fonts.ready, rookReady]),
+          get voiceLead() {
+            return voice.lead;
+          },
+          // Sets the companion's voice: loudness per frame, 0 to 1.
+          setVoice(env, fps = 60) {
+            voice.env = env;
+            voice.fps = fps;
+            this.assets["rook-voice"].duration =
+              Math.round(voiceDuration() * 100) / 100;
+          },
+          // For src/shared/loading/piece-constellations.ts.
+          pieces,
+          frame(id, t) {
+            draw(id, t);
+            return canvas.toDataURL("image/png");
+          },
+        };
+
+        if (new URLSearchParams(location.search).has("render")) {
+          document.body.classList.add("render");
+          return;
+        }
+
+        // Preview: loop the chosen asset in real time.
+        const nav = document.querySelector("nav");
+        const label = document.getElementById("label");
+        let current = "observatory-swipe";
+        let start = performance.now();
+        for (const id of Object.keys(assets)) {
+          const b = document.createElement("button");
+          b.textContent = id;
+          b.addEventListener("click", () => {
+            current = id;
+            start = performance.now();
+            for (const other of nav.children)
+              other.setAttribute("aria-pressed", String(other === b));
+          });
+          b.setAttribute("aria-pressed", String(id === current));
+          nav.append(b);
+        }
+        const loop = (now) => {
+          const a = assets[current];
+          const t = ((now - start) / 1000) % (a.duration + 0.6);
+          draw(current, Math.min(t, a.duration));
+          label.textContent = `${current} · ${a.duration} s · ${a.note}`;
+          requestAnimationFrame(loop);
+        };
+        document.fonts.ready.then(() => requestAnimationFrame(loop));
+      })();
+    </script>
+  </body>
+</html>

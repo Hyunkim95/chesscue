@@ -1,8 +1,9 @@
 import { expect, test, type Route } from "@playwright/test";
+import { openRook } from "./rook-companion";
 
 // An open question while solving (owner decision, 28 November 2026): online,
 // Gemini Flash answers through Firebase AI Logic from checked board facts that
-// never name the answer; when Gemini fails Rook keeps his own answer. Gemini is
+// never name the answer. Rook says when he cannot verify a reply. Gemini is
 // answered here, so the test checks what the app sends and shows.
 const ANSWER =
   "Nothing of yours is in danger yet, so look at every check, capture and threat you have before choosing.";
@@ -36,8 +37,9 @@ for (const width of [320, 420])
     await expect(
       page.getByRole("heading", { name: /White to move/ }),
     ).toBeVisible({ timeout: 30_000 });
+    await openRook(page);
     const ask = page.getByRole("textbox", { name: "Ask Rook" });
-    await ask.fill("What's going on here?");
+    await ask.fill("What am I looking for?");
     await ask.press("Enter");
     const bubble = page.locator(".rook-bubble__text");
     await expect(bubble).toHaveText(ANSWER, { timeout: 30_000 });
@@ -47,6 +49,7 @@ for (const width of [320, 420])
     // The answer's request never carries the solution.
     const open = sent.find((body) => body.includes("asks an open question"));
     expect(open).toBeDefined();
+    expect(sent).toHaveLength(1);
     expect(open).not.toContain("Qxg5");
     // Through Firebase AI Logic on the project, never a player's key.
     expect([...hosts]).toEqual(["firebasevertexai.googleapis.com"]);
@@ -61,7 +64,9 @@ for (const width of [320, 420])
     });
   });
 
-test("when Gemini fails, Rook keeps his own answer", async ({ page }) => {
+test("when Gemini fails, Rook says he cannot check an answer", async ({
+  page,
+}) => {
   let asked = 0;
   await page.route("**/*:generateContent*", async (route) => {
     asked += 1;
@@ -71,13 +76,17 @@ test("when Gemini fails, Rook keeps his own answer", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: /White to move/ }),
   ).toBeVisible({ timeout: 30_000 });
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await ask.fill("What's going on here?");
   await ask.press("Enter");
   await expect.poll(() => asked).toBeGreaterThan(0);
-  await page.waitForTimeout(1_500);
-  await expect(page.locator(".rook-bubble__text")).not.toHaveText(ANSWER);
-  await expect(page.locator(".rook-bubble__text")).not.toHaveText("");
+  await expect(page.locator(".rook-bubble__text")).toHaveText(
+    "I couldn’t answer that from the checked board facts.",
+  );
+  await expect(
+    page.getByRole("button", { name: "Mark it for me" }),
+  ).toHaveCount(0);
 });
 
 test("a follow-up hint points to the defender of the move just discussed", async ({
@@ -85,6 +94,10 @@ test("a follow-up hint points to the defender of the move just discussed", async
 }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.route("**/*:generateContent*", async (route) => {
+    if ((route.request().postData() ?? "").includes("asks an open question")) {
+      await route.abort();
+      return;
+    }
     await route.fulfill({
       json: {
         candidates: [{ content: { parts: [{ text: '{"intent":"hint"}' }] } }],
@@ -95,6 +108,7 @@ test("a follow-up hint points to the defender of the move just discussed", async
   await expect(
     page.getByRole("heading", { name: "White to move" }),
   ).toBeVisible({ timeout: 30_000 });
+  await openRook(page);
   const input = page.getByRole("textbox", { name: "Ask Rook" });
   const bubble = page.locator(".rook-bubble__text");
   const ask = async (text: string) => {
@@ -121,5 +135,7 @@ test("a follow-up hint points to the defender of the move just discussed", async
   await expect(bubble).toHaveText("Ng5+ checks my king.");
   await page.getByRole("button", { name: /Reset/ }).click();
   await ask("what should i be looking for");
-  await expect(bubble).toContainText("I can mark every check");
+  await expect(bubble).toHaveText(
+    "I couldn’t answer that from the checked board facts.",
+  );
 });

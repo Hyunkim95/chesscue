@@ -112,6 +112,13 @@
   min-block-size: 0;
   margin-inline: calc(-1 * var(--ui-space-gutter));
   isolation: isolate;
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--ui-color-canvas) 34%, transparent),
+      color-mix(in srgb, var(--ui-color-canvas) 53%, transparent)
+    ),
+    url("../../assets/brand/observatory.webp") center / cover,
+    var(--ui-color-canvas);
 }
 
 .sky-region::before,
@@ -119,7 +126,7 @@
   position: absolute;
   z-index: 1;
   inset-inline: 0;
-  block-size: 12px;
+  block-size: 18px;
   pointer-events: none;
   content: "";
 }
@@ -142,34 +149,12 @@
   scrollbar-width: thin;
   scrollbar-color: var(--ui-color-jade-dark) transparent;
   padding-inline: var(--ui-space-gutter);
-  background: var(--ui-color-canvas);
 }
 
 .sky-svg {
   display: block;
   width: 100%;
   height: auto;
-  background:
-    radial-gradient(
-      ellipse 36% 15% at 36% 9%,
-      color-mix(in srgb, var(--ui-color-jade-dark) 34%, transparent),
-      transparent
-    ),
-    radial-gradient(
-      ellipse 26% 14% at 74% 32%,
-      color-mix(in srgb, var(--ui-color-jade-strong) 16%, transparent),
-      transparent
-    ),
-    radial-gradient(
-      ellipse 35% 13% at 35% 58%,
-      color-mix(in srgb, var(--ui-color-brass-dark) 19%, transparent),
-      transparent
-    ),
-    radial-gradient(
-      ellipse 31% 16% at 69% 86%,
-      color-mix(in srgb, var(--ui-color-jade-dark) 22%, transparent),
-      transparent
-    );
 }
 
 .sky-dust {
@@ -178,8 +163,12 @@
 
 .sky-stage-title {
   fill: var(--ui-color-brass);
-  opacity: 0.74;
   font: italic 600 14px var(--ui-font-display);
+  paint-order: stroke;
+  stroke: var(--ui-color-canvas);
+  stroke-opacity: 0.75;
+  stroke-width: 2px;
+  stroke-linejoin: round;
 }
 
 .sky-edge {
@@ -216,14 +205,107 @@
     drop-shadow(0 0 8px var(--ui-color-gold));
 }
 
-.sky-star--newest .sky-mark {
-  animation: sky-twinkle 1.8s ease-in-out infinite;
+.sky-mark__soft {
+  opacity: 0.55;
 }
 
-@keyframes sky-twinkle {
-  50% {
-    opacity: 0.65;
-    transform: scale(0.83);
+.sky-rays {
+  color: var(--ui-color-jade);
+  opacity: 0.66;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.sky-rays--shining {
+  color: var(--ui-color-gold);
+}
+
+.sky-rays__orbit {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.7px;
+  stroke-opacity: 0.35;
+}
+
+.sky-rays__orbit--outer {
+  stroke-opacity: 0.18;
+}
+
+.sky-edge-spark {
+  stroke: var(--ui-color-ink);
+  stroke-width: 1.6px;
+  stroke-linecap: round;
+  stroke-dasharray: 0.15 1;
+  opacity: 0;
+}
+
+.sky-star__focus-ring {
+  fill: none;
+  stroke: var(--ui-color-ink);
+  stroke-opacity: 0.65;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.sky-star:has(.sky-star__button:is(:focus-visible, :active))
+  .sky-star__focus-ring {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .sky-star:has(.sky-star__button:hover) .sky-star__focus-ring {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sky-rays {
+    animation: sky-ignite var(--ui-motion-count) ease-out both;
+  }
+
+  .sky-edge-spark {
+    animation: sky-edge-travel var(--ui-motion-slow) ease-out both;
+  }
+
+  .sky-star__focus-ring {
+    transition:
+      opacity var(--ui-motion-fast) ease-out,
+      scale var(--ui-motion-fast) ease-out;
+  }
+
+  .sky-star:has(.sky-star__button:active) .sky-star__focus-ring {
+    scale: 0.8;
+  }
+}
+
+@keyframes sky-ignite {
+  from {
+    opacity: 0.22;
+    scale: 0.55;
+  }
+  56% {
+    opacity: 1;
+    scale: 1.16;
+  }
+  to {
+    opacity: 0.66;
+    scale: 1;
+  }
+}
+
+@keyframes sky-edge-travel {
+  from {
+    stroke-dashoffset: 0.15;
+    opacity: 0;
+  }
+  25%,
+  70% {
+    opacity: 0.95;
+  }
+  to {
+    stroke-dashoffset: -1;
+    opacity: 0;
   }
 }
 
@@ -260,7 +342,7 @@
 }
 
 .sky-star .sky-star__button--not-seen {
-  color: color-mix(in srgb, var(--ui-color-muted) 72%, var(--ui-color-canvas));
+  color: color-mix(in srgb, var(--ui-color-muted) 91%, var(--ui-color-canvas));
 }
 
 .sky-star .sky-star__button:active:not(:disabled) {
@@ -403,12 +485,6 @@
 
 .sky-sheet__next {
   margin: 14px 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sky-star--newest .sky-mark {
-    animation: none;
-  }
 }
 
 /* Wide screens: the sky fills the space beside the rail, constellations in a

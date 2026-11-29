@@ -79,6 +79,9 @@ import type { MomentAttemptRecord } from "../domain/progress/types";
 import { AppShell } from "../shared/navigation/AppShell";
 import { Avatar, Pill, StreakChip, XpChip } from "../shared/ui/primitives";
 import { TabBar, type TabId } from "../shared/navigation/TabBar";
+import { RookCompanion } from "../shared/rook/RookCompanion";
+import { RookGuide } from "./RookGuide";
+import { playSound } from "../shared/ui/sound-effects";
 import { checkFen } from "../domain/next-move/next-move";
 import {
   boardFirst,
@@ -857,7 +860,10 @@ export function App() {
         race: "#races",
       };
       const target = path ?? paths[next] ?? "";
-      if (location.hash !== target) enterPage(target, history.name);
+      if (location.hash !== target) {
+        if (next === "sky") playSound("skyArrival");
+        enterPage(target, history.name);
+      }
       if (socialNeedsAccount(next)) setRequested(true);
       setSocialHash(target);
       setView(next);
@@ -880,24 +886,46 @@ export function App() {
       </main>
     );
   }
+  const playerApp = (
+    <PlayerApp
+      key={history.name + String(entryRevision)}
+      history={history}
+      socialHash={socialHash}
+      user={user}
+      session={session}
+      accountError={accountError}
+      view={view}
+      setView={navigate}
+      setBoardBackSlot={setBoardBackSlot}
+      openAccount={() => {
+        setRequested(true);
+        navigate("account");
+      }}
+    />
+  );
   return (
     <HistoryOwner.Provider value={history.name}>
       <BoardBackSlot.Provider value={boardBackSlot}>
-        <PlayerApp
-          key={history.name + String(entryRevision)}
-          history={history}
-          socialHash={socialHash}
-          user={user}
-          session={session}
-          accountError={accountError}
-          view={view}
-          setView={navigate}
-          setBoardBackSlot={setBoardBackSlot}
-          openAccount={() => {
-            setRequested(true);
-            navigate("account");
-          }}
-        />
+        {boardFirst ? (
+          <RookCompanion
+            scene={`${history.name}:${view}:${socialHash}`}
+            needsCoach={view === "play"}
+            avoidPrimaryAction={view === "today"}
+            fallback={
+              view === "moment" || view === "practice" ? (
+                <LoadingText>Opening your position…</LoadingText>
+              ) : view === "review" ? (
+                <p>Pause the replay to ask about the position.</p>
+              ) : (
+                <RookGuide navigate={navigate} />
+              )
+            }
+          >
+            {playerApp}
+          </RookCompanion>
+        ) : (
+          playerApp
+        )}
       </BoardBackSlot.Provider>
     </HistoryOwner.Provider>
   );
@@ -2365,6 +2393,76 @@ function PlayerApp({
     );
   }
 
+  const playScreen =
+    view === "play" ? (
+      <PlayGameScreen
+        compact={extensionPanel}
+        focusLayout={boardFirst}
+        noteScope={history.name}
+        mode={playMode}
+        blindfold={
+          playEntry?.blindfold
+            ? {
+                read: readBlindfoldMove,
+                onSeeGame: blindfoldDone
+                  ? () => {
+                      const game = blindfoldDone;
+                      setBlindfoldDone(null);
+                      void handleCompletedTutorGame(game);
+                    }
+                  : undefined,
+              }
+            : undefined
+        }
+        readyToStart={profileReady}
+        placementCount={placementCount(ratings.at(-1))}
+        resumeGameId={playEntry?.gameId}
+        engine={engine}
+        assessPosition={readBoardPosition}
+        analyzeCoachMove={loadReviewReply}
+        analyzeCoachObservation={loadCoachObservation}
+        repository={repository}
+        createGameId={newGameId}
+        createPositionId={newPositionId}
+        targetElo={targetElo}
+        focusTheme={profile.nextGame.focus}
+        focusTitle={titleCase(profile.nextGame.focus)}
+        focus={focus}
+        onGameCompleted={
+          playEntry?.blindfold
+            ? (game) => {
+                setBlindfoldDone(game);
+                return Promise.resolve();
+              }
+            : handleCompletedTutorGame
+        }
+        onChangeMode={() => {
+          setView("play-mode");
+        }}
+        onCoachJoined={(gameId) => {
+          const entry = { mode: "coached", gameId } as const;
+          rememberPlayEntry(entry);
+          setPlayEntry(entry);
+        }}
+      />
+    ) : null;
+
+  if (boardFirst && playScreen) {
+    return (
+      <AppShell
+        mode={{
+          kind: "focus",
+          exitLabel: "Back to game mode",
+          onExit: () => {
+            setView("play-mode");
+          },
+        }}
+      >
+        {playScreen}
+      </AppShell>
+    );
+  }
+
   return (
     <div
       className={extensionPanel ? "app-frame" : "app-frame app-frame--desktop"}
@@ -2557,57 +2655,7 @@ function PlayerApp({
         </AccountPanel>
       )}
 
-      {view === "play" ? (
-        <PlayGameScreen
-          compact={extensionPanel}
-          noteScope={history.name}
-          mode={playMode}
-          blindfold={
-            playEntry?.blindfold
-              ? {
-                  read: readBlindfoldMove,
-                  onSeeGame: blindfoldDone
-                    ? () => {
-                        const game = blindfoldDone;
-                        setBlindfoldDone(null);
-                        void handleCompletedTutorGame(game);
-                      }
-                    : undefined,
-                }
-              : undefined
-          }
-          readyToStart={profileReady}
-          placementCount={placementCount(ratings.at(-1))}
-          resumeGameId={playEntry?.gameId}
-          engine={engine}
-          assessPosition={readBoardPosition}
-          analyzeCoachMove={loadReviewReply}
-          analyzeCoachObservation={loadCoachObservation}
-          repository={repository}
-          createGameId={newGameId}
-          createPositionId={newPositionId}
-          targetElo={targetElo}
-          focusTheme={profile.nextGame.focus}
-          focusTitle={titleCase(profile.nextGame.focus)}
-          focus={focus}
-          onGameCompleted={
-            playEntry?.blindfold
-              ? (game) => {
-                  setBlindfoldDone(game);
-                  return Promise.resolve();
-                }
-              : handleCompletedTutorGame
-          }
-          onChangeMode={() => {
-            setView("play-mode");
-          }}
-          onCoachJoined={(gameId) => {
-            const entry = { mode: "coached", gameId } as const;
-            rememberPlayEntry(entry);
-            setPlayEntry(entry);
-          }}
-        />
-      ) : null}
+      {playScreen}
 
       {view === "play-mode" ? (
         <main className="content-shell play-mode-page">

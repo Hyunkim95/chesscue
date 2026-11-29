@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openRook } from "./rook-companion";
 
 // Phase 1 acceptance (docs/design/board-first-redesign.md §8): Today → Play it
 // → not-best move → Try again with ghost arrows → solve → Done → celebration
@@ -51,6 +52,7 @@ test("a new player finds the warm-up idea on a retry and sees it recapped", asyn
     "Qxg5",
   );
 
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   const replySquare = page.getByRole("gridcell", {
     name: /last move ended here/,
@@ -131,7 +133,7 @@ test("a refreshed moment reopens the same position and a bare #moment goes to To
   });
 });
 
-test("the new tab bar never covers the play board on a wide screen", async ({
+test("wide Play uses focus mode and leaves the board tappable", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -156,10 +158,34 @@ test("the new tab bar never covers the play board on a wide screen", async ({
     expect(hit).toContain(name);
   }
   await expect(
+    page.getByRole("navigation", { name: "Primary navigation" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to game mode" }).click();
+  await expect(
     page
       .getByRole("navigation", { name: "Primary navigation" })
       .getByRole("button", { name: "Today" }),
   ).toBeVisible();
+
+  await page.getByRole("button", { name: "Coached", exact: true }).click();
+  await page.getByRole("button", { name: "Talk to Rook" }).click();
+  const dialog = page.getByRole("dialog", { name: "Talk to Rook" });
+  const composer = dialog.getByRole("textbox", { name: "Message Rook" });
+  await expect(composer).toBeVisible();
+  const [board, chat, header, input] = await Promise.all([
+    page.locator(".play-board").boundingBox(),
+    dialog.boundingBox(),
+    dialog.getByRole("heading", { name: "Talk to Rook" }).boundingBox(),
+    composer.boundingBox(),
+  ]);
+  if (!board || !chat || !header || !input)
+    throw new Error("Missing Play layout");
+  expect(chat.x).toBeGreaterThan(board.x + board.width);
+  expect(header.y).toBeLessThan(input.y);
+  await page.screenshot({
+    path: test.info().outputPath("coached-play-focus-desktop.png"),
+    animations: "disabled",
+  });
 });
 
 test("on a wide screen the Not this time sheet is a centred modal over the board", async ({
@@ -177,6 +203,7 @@ test("on a wide screen the Not this time sheet is a centred modal over the board
   await expect(
     page.getByRole("button", { name: "Why does it work?" }),
   ).toBeVisible();
+  await openRook(page);
   await expect(page.getByRole("textbox", { name: "Ask Rook" })).toBeVisible();
   await expect(
     page.getByRole("dialog", { name: "Not this time" }),

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { openRook } from "./rook-companion";
 
 test.use({ reducedMotion: "reduce" });
 
@@ -37,10 +38,10 @@ async function openReview(
         if (await keepWatching.isVisible()) await keepWatching.click();
         if ((await target.isVisible()) && (await pause.isVisible()))
           return true;
-        await page.clock.runFor(100);
+        await page.clock.runFor(500);
         return false;
       },
-      { intervals: [10] },
+      { intervals: [10], timeout: 15_000 },
     )
     .toBe(true);
   await pause.click();
@@ -48,6 +49,7 @@ async function openReview(
 }
 
 async function ask(page: Page, words: string) {
+  await openRook(page);
   const input = page.getByRole("textbox", { name: "Ask Rook" });
   await input.fill(words);
   await input.press("Enter");
@@ -61,6 +63,7 @@ test("Rook verifies the pin from the paused replay and returns to the same ply",
   const bubble = page.locator(".rook-bubble__text");
   const knight = page.getByRole("gridcell", { name: /^Black knight on c6/ });
 
+  await openRook(page);
   await expect(page.getByRole("textbox", { name: "Ask Rook" })).toBeVisible();
   await ask(page, "Is the knight pinned?");
   await expect(bubble).toContainText(/Which knight.*c6.*g8/);
@@ -160,6 +163,7 @@ test("spoken questions use the displayed board, and pending speech expires when 
   await openReview(page);
   const bubble = page.locator(".rook-bubble__text");
   const speak = async (text: string) => {
+    await openRook(page);
     await page.getByRole("button", { name: "Speak to Rook" }).click();
     await expect(
       page.getByRole("button", { name: "Stop listening" }),
@@ -186,6 +190,7 @@ test("spoken questions use the displayed board, and pending speech expires when 
   await speak("Go back to before the pawn move");
   await expect(bubble).toHaveText("Back before the pawn move.");
 
+  await openRook(page);
   await page.getByRole("button", { name: "Speak to Rook" }).click();
   await expect(
     page.getByRole("button", { name: "Stop listening" }),
