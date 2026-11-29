@@ -109,7 +109,11 @@ The browser test also drives the speech handler with simulated transcripts and c
 3. With Chrome’s local model available, go offline and import the [Spot the Danger replay](../demo/rook-hybrid/spot-the-danger.pgn) as Black. Choose **Move 13: a chance you missed**, then **Try it**. Type “White’s knight is threatening my queen on e6.” Rook marks the checked threat and offers **Find a safe move** without a tap on the queen. Choose it, play Bb4+, then select **Done ✓** to complete the practice turn.
 4. In a fresh offline Blindfold game, type “the king’s pawn, two squares up” and confirm the e4 offer.
 
-The Review rehearsal ran at 320 and 420 px with live Stockfish and simulated Flash responses. The Spot the Danger replay was imported and analyzed in the unpacked extension from a clean history. On-device Nano accepted the threat description with Chrome offline, and Bb4+ completed the practice turn. The Blindfold rehearsal also ran with live offline Nano. Live cloud inference is pending authorization for the configured Firebase project.
+The Review rehearsal ran at 320 and 420 px with live Stockfish and simulated Flash responses. The Spot the Danger replay was imported and analyzed in the unpacked extension from a clean history. On-device Nano accepted the threat description with Chrome offline, and Bb4+ completed the practice turn. The Blindfold rehearsal also ran with live offline Nano. Live Flash interpretation was verified separately. The teaching-focus response remains simulated.
+
+### Live Flash comparison check
+
+One approved synthetic comparison used Gemini 3.8 Flash on `chesscue-hybrid-ai-2026` with a cap of two requests. The first attempt returned HTTP 401 because the verification harness omitted the Firebase App Check debug-token host. After correcting the harness, Flash returned HTTP 200 and chose `b5c7` as the alternative to `Na7`. The app showed the checked `Nc7+` fork in 6.9 seconds, kept the recorded board in place, and replayed Black’s `Rxa7` on the weaker line on request. The successful request reported 1,136 total tokens. Both permitted requests were used, so the subsequent teaching-focus request was held.
 
 ### Offline Nano explanation probe
 
