@@ -2,7 +2,10 @@ import { Chess } from "chess.js";
 
 import { PositionLoading } from "../../shared/loading/LoadingState";
 import type { WeekDay } from "../../domain/progress/types";
+import { AskBar, type AskMode } from "../../shared/rook/AskBar";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
+import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
+import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
 import { Button, Ring } from "../../shared/ui/primitives";
 import { ChessBoard } from "../board/ChessBoard";
@@ -111,6 +114,57 @@ function PuzzleStrip({
   );
 }
 
+// Talking to Rook on Today: the player says what they want to work on, and
+// Rook answers and changes the card. The caller routes the words.
+export interface TodayTalk {
+  readonly mode: AskMode;
+  readonly busy: boolean;
+  // Rook's answer, replacing his greeting.
+  readonly line?:
+    | { readonly text: string; readonly understood?: string | undefined }
+    | undefined;
+  // Offline, a model's reading is confirmed before Rook acts.
+  readonly confirm?:
+    | {
+        readonly label: string;
+        readonly onYes: () => void;
+        readonly onNo: () => void;
+      }
+    | undefined;
+  readonly onAsk: (text: string) => void;
+}
+
+function TalkToRook({ talk }: { readonly talk: TodayTalk }) {
+  const voice = useRookSpeech((text) => {
+    talk.onAsk(text);
+  });
+  const listening = voice.state.status === "listening";
+  return (
+    <>
+      {talk.confirm && (
+        <div className="today__confirm" role="group" aria-label="Did you mean">
+          <Button onClick={talk.confirm.onYes}>{talk.confirm.label}</Button>
+          <Button variant="ghost" onClick={talk.confirm.onNo}>
+            Something else
+          </Button>
+        </div>
+      )}
+      <AskBar
+        mode={talk.mode}
+        placeholder="Tell Rook what you'd like to work on…"
+        onAsk={talk.onAsk}
+        onMic={() => {
+          if (listening) voice.stop();
+          else void voice.start();
+        }}
+        listening={listening}
+        disabled={talk.busy}
+      />
+      <RookSpeechStatus voice={voice} />
+    </>
+  );
+}
+
 const WEEKDAY = new Intl.DateTimeFormat("en", {
   weekday: "narrow",
   timeZone: "UTC",
@@ -126,6 +180,7 @@ export function TodayScreen({
   onSky,
   puzzles = [],
   onOpenPuzzle,
+  talk,
 }: {
   readonly state: TodayState;
   readonly goal: { readonly done: number; readonly target: number };
@@ -137,6 +192,7 @@ export function TodayScreen({
   // Recommended puzzles under the main action.
   readonly puzzles?: readonly TodayPuzzle[];
   readonly onOpenPuzzle?: (id: string) => void;
+  readonly talk?: TodayTalk | undefined;
 }) {
   const strip = onOpenPuzzle ? (
     <PuzzleStrip puzzles={puzzles} onOpen={onOpenPuzzle} />
@@ -189,6 +245,7 @@ export function TodayScreen({
         <button type="button" className="today__link" onClick={onSky}>
           ✦ Look at your sky
         </button>
+        {talk && <TalkToRook talk={talk} />}
       </div>
     );
 
@@ -225,16 +282,21 @@ export function TodayScreen({
       <div className="board-split__aside">
         <RookSays>
           <RookCharacter mood="idle" />
-          <RookBubble tone="muted">
-            {warmUp
-              ? "Bring me one of your games and I'll find the moments worth a second look."
-              : state.calculate
-                ? "There's a line here. Give me your moves and his replies before you play."
-                : state.origin === "puzzle"
-                  ? "Same idea as one you missed. Have a go."
-                  : state.returning
-                    ? "This one came back. Have another look."
-                    : "This one's from your game. I think you'll like it."}
+          <RookBubble
+            tone={talk?.line ? "default" : "muted"}
+            understood={talk?.line?.understood}
+          >
+            {talk?.line
+              ? talk.line.text
+              : warmUp
+                ? "Bring me one of your games and I'll find the moments worth a second look."
+                : state.calculate
+                  ? "There's a line here. Give me your moves and his replies before you play."
+                  : state.origin === "puzzle"
+                    ? "Same idea as one you missed. Have a go."
+                    : state.returning
+                      ? "This one came back. Have another look."
+                      : "This one's from your game. I think you'll like it."}
           </RookBubble>
         </RookSays>
         {warmUp ? (
@@ -260,6 +322,7 @@ export function TodayScreen({
             {state.calculate ? "Calculate it" : "Play it"}
           </Button>
         )}
+        {talk && <TalkToRook talk={talk} />}
         {strip}
         {goalRow}
       </div>

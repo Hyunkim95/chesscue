@@ -18,7 +18,9 @@ import { momentRecord } from "../../application/run-moment/moment-record";
 import { pickHint } from "../../application/route-question/pick-hint";
 import { readDanger } from "../../application/route-question/read-danger";
 import { routeNanoFirst } from "../../application/route-question/route-nano-first";
+import { routePractice } from "../../application/route-question/route-practice";
 import { routeQuestion } from "../../application/route-question/route-question";
+import type { PracticeGoal } from "../../domain/session/practice-goal";
 import type { QuestionRouter } from "../../application/route-question/question-router";
 import type { LineSplitPort } from "../../application/run-moment/read-line";
 import type { WhyInput } from "../../domain/analysis/why-packet";
@@ -473,37 +475,173 @@ export function BoardFirstScreens({
         : undefined,
     [pick, view],
   );
+  // Talking to Rook on Today: what the player wants to work on.
+  const [talk, setTalk] = useState<{
+    readonly line?: { readonly text: string; readonly understood?: string };
+    readonly chosen?: MomentSpec;
+    readonly confirm?: {
+      readonly goal: PracticeGoal;
+      readonly label: string;
+      readonly understood: string;
+    };
+  }>({});
+  const [talking, setTalking] = useState(false);
+  // The conversation belongs to this visit to Today: leaving ends it.
+  const [talkView, setTalkView] = useState(view);
+  if (talkView !== view) {
+    setTalkView(view);
+    if (view !== "today") setTalk({});
+  }
+
+  // An unfinished position from the player's own games that fits.
+  function findMoment(fits: (spec: MomentSpec) => boolean) {
+    const tried = new Set(
+      (attempts ?? []).flatMap(({ source }) =>
+        source.kind === "game"
+          ? [`${source.gameId}:${String(source.ply)}`]
+          : [],
+      ),
+    );
+    for (const observed of games) {
+      if (observed.outcome !== "retry" || tried.has(gameMomentId(observed)))
+        continue;
+      const spec = momentFromGame(observed, units);
+      if (spec && fits(spec)) return spec;
+    }
+    return undefined;
+  }
+
+  function goTo(goal: PracticeGoal, understood: string) {
+    const say = (text: string, chosen?: MomentSpec) => {
+      setTalk({ line: { text, understood }, ...(chosen ? { chosen } : {}) });
+    };
+    const versus = (spec: MomentSpec) =>
+      spec.game ? `your game vs ${spec.game.opponent}` : "your games";
+    switch (goal) {
+      case "pick":
+        if (pick.kind === "new" || pick.kind === "returning")
+          say(
+            `Let's start with this one from ${todayMoment ? versus(todayMoment) : "your games"}. Something here is worth a second look.`,
+          );
+        else if (pick.kind === "similar")
+          say("Here's one with an idea you missed in your games. Have a go.");
+        else if (pick.kind === "warm-up")
+          say("Let's start with a classic. Then bring me your games.");
+        else say("You're caught up. Play a game and I'll find new moments.");
+        return;
+      case "calculate": {
+        const spec = findMoment(({ calculate }) => calculate === true);
+        if (spec)
+          say(
+            `Then let's calculate. Here's a line from ${versus(spec)}: give me both sides before you play.`,
+            spec,
+          );
+        else
+          say(
+            "I haven't found a line to calculate in your games yet. Play a game and I'll look for one.",
+          );
+        return;
+      }
+      case "danger": {
+        const spec = findMoment(({ danger }) => danger !== undefined);
+        if (spec)
+          say(
+            `Let's start with what's in danger. This one's from ${versus(spec)}.`,
+            spec,
+          );
+        else
+          say(
+            "None of your games has one of those waiting. Try today's position.",
+          );
+        return;
+      }
+      case "blindfold":
+      case "play":
+        onPlay();
+        return;
+      case "import":
+        onImport();
+        return;
+      case "progress":
+        navigate("sky");
+        return;
+    }
+  }
+
+  async function talkToRook(text: string) {
+    setTalking(true);
+    try {
+      const { device, cloud } = await questionRouters();
+      const outcome = await routePractice({
+        text,
+        online,
+        device,
+        cloud: canUse("open-chat") ? cloud : undefined,
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (outcome.kind === "act") goTo(outcome.goal, outcome.understood);
+      else if (outcome.kind === "confirm")
+        setTalk({
+          line: {
+            text: `Did you mean: ${outcome.label}?`,
+            understood: outcome.understood,
+          },
+          confirm: outcome,
+        });
+      else
+        setTalk({
+          line: {
+            text: "I can find you a moment from your games, a line to calculate, threats to spot, or a blindfold game. What would you like?",
+          },
+        });
+    } finally {
+      setTalking(false);
+    }
+  }
+
+  const chosen = view === "today" ? talk.chosen : undefined;
   const todayState: TodayState = loading
     ? { kind: "loading" }
-    : pick.kind === "new" || pick.kind === "returning"
+    : chosen
       ? {
           kind: "position",
-          fen: pick.moment.drill.exercise.fen,
-          sourceLabel: todayMoment?.sourceLabel ?? "Your game",
-          prompt:
-            todayMoment?.danger?.question ??
-            todayMoment?.goal.prompt ??
-            "Is there something here?",
-          returning: pick.kind === "returning",
+          fen: chosen.fen,
+          sourceLabel: chosen.sourceLabel,
+          prompt: chosen.danger?.question ?? chosen.goal.prompt,
+          returning: false,
           origin: "game",
-          calculate: todayMoment?.calculate === true,
+          calculate: chosen.calculate === true,
         }
-      : pick.kind === "similar"
+      : pick.kind === "new" || pick.kind === "returning"
         ? {
             kind: "position",
-            fen: pack.puzzles.find(({ id }) => id === pick.puzzleId)?.fen ?? "",
-            sourceLabel: PUZZLE_LABEL,
-            prompt: puzzlePrompt(pick.puzzleId),
-            returning: false,
-            origin: "puzzle",
+            fen: pick.moment.drill.exercise.fen,
+            sourceLabel: todayMoment?.sourceLabel ?? "Your game",
+            prompt:
+              todayMoment?.danger?.question ??
+              todayMoment?.goal.prompt ??
+              "Is there something here?",
+            returning: pick.kind === "returning",
+            origin: "game",
+            calculate: todayMoment?.calculate === true,
           }
-        : pick.kind === "warm-up" && warmUp
+        : pick.kind === "similar"
           ? {
-              kind: "warm-up",
-              fen: warmUp.fen,
-              prompt: puzzlePrompt(warmUp.id),
+              kind: "position",
+              fen:
+                pack.puzzles.find(({ id }) => id === pick.puzzleId)?.fen ?? "",
+              sourceLabel: PUZZLE_LABEL,
+              prompt: puzzlePrompt(pick.puzzleId),
+              returning: false,
+              origin: "puzzle",
             }
-          : { kind: "caught-up" };
+          : pick.kind === "warm-up" && warmUp
+            ? {
+                kind: "warm-up",
+                fen: warmUp.fen,
+                prompt: puzzlePrompt(warmUp.id),
+              }
+            : { kind: "caught-up" };
 
   function open(target: ObservedMove | FollowUpPuzzle, label?: string) {
     const spec =
@@ -583,6 +721,11 @@ export function BoardFirstScreens({
   const dangers = active?.danger?.facts;
 
   function playToday() {
+    if (chosen) {
+      setMoment(chosen);
+      navigate("moment", momentPath(chosen.id));
+      return;
+    }
     if (pick.kind === "new" || pick.kind === "returning") open(pick.moment);
     else if (pick.kind === "similar") {
       const puzzle = pack.puzzles.find(({ id }) => id === pick.puzzleId);
@@ -936,6 +1079,30 @@ export function BoardFirstScreens({
         onOpenPuzzle={(id) => {
           const puzzle = pack.puzzles.find((entry) => entry.id === id);
           if (puzzle) open(puzzle);
+        }}
+        talk={{
+          mode: online ? "online" : "offline",
+          busy: talking,
+          line: talk.line,
+          confirm: talk.confirm
+            ? {
+                label: talk.confirm.label,
+                onYes: () => {
+                  if (talk.confirm)
+                    goTo(talk.confirm.goal, talk.confirm.understood);
+                },
+                onNo: () => {
+                  setTalk({
+                    line: {
+                      text: "Tell me in other words, or tap what you'd like.",
+                    },
+                  });
+                },
+              }
+            : undefined,
+          onAsk: (text) => {
+            void talkToRook(text);
+          },
         }}
       />
     </AppShell>

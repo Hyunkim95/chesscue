@@ -208,3 +208,9 @@
   color: var(--ui-color-brass);
   text-align: center;
 }
+
+.today__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -300,3 +300,33 @@ test("a Spot puzzle takes no line", async ({ page }) => {
     page.getByRole("textbox", { name: "Ask Rook" }),
   ).not.toHaveAttribute("placeholder", "Say or type your line…");
 });
+
+test("telling Rook you are bad at calculating brings a line from your games to Today", async ({
+  page,
+}) => {
+  test.setTimeout(ANALYSIS_TIMEOUT);
+  await injectAnalysedGame(page, "11111111-2222-4333-8444-0000000000d3");
+  await page.goto("/?ui=board-first");
+  const ask = page.getByRole("textbox", { name: "Ask Rook" });
+  await expect(ask).toHaveAttribute(
+    "placeholder",
+    "Tell Rook what you'd like to work on…",
+    { timeout: 30_000 },
+  );
+  await ask.fill("I'm so bad at calculating the moves");
+  await ask.press("Enter");
+  await expect(page.locator(".rook-bubble__text")).toHaveText(
+    /^Then let's calculate\. Here's a line from your game vs .+: give me both sides before you play\.$/,
+  );
+  await expect(page.locator(".rook-bubble__understood")).toHaveText(
+    "Rook understood · calculating",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Calculate it" }),
+  ).toBeVisible();
+  await shot(page, "today-talk-calculate.png");
+  await page.getByRole("button", { name: "Calculate it" }).click();
+  await expect(
+    page.getByText("Find the line: your moves and his replies."),
+  ).toBeVisible({ timeout: 30_000 });
+});
