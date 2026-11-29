@@ -27,6 +27,16 @@ describe("ReadingGames", () => {
     expect(screen.getByText("Game 2 of 5 · vs Ahmed · move 23")).toBeVisible();
   });
 
+  it("traces a constellation behind Rook while it reads, hidden from screen readers", () => {
+    const { container } = render(<ReadingGames {...props} />);
+    const sky = container.querySelector(".games-reading__sky");
+    expect(sky?.querySelector(".constellation-loader")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(sky?.querySelector(".rook-character")).not.toBeNull();
+  });
+
   it("reports progress through a progressbar", () => {
     render(<ReadingGames {...props} />);
     const bar = screen.getByRole("progressbar", { name: "Games read" });

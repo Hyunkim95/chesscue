@@ -1,6 +1,7 @@
-import { Chess, SQUARES, type Square } from "chess.js";
+import { Chess, SQUARES, type Move, type Square } from "chess.js";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -22,6 +23,16 @@ import type {
   PositionAnalysis,
 } from "../../application/analyze-game/analysis-engine";
 import type { VoiceContext } from "../../application/route-question/question-router";
+import {
+  checkLine,
+  MIN_LINE_PLIES,
+} from "../../application/run-moment/check-line";
+import {
+  continueSpokenLine,
+  readSpokenLine,
+  type LineReading,
+  type LineSplitPort,
+} from "../../application/run-moment/read-line";
 import type { AssessPosition } from "../../application/analyze-game/assess-position";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
 import {
@@ -36,7 +47,10 @@ import {
   type StoryGoal,
 } from "../../domain/analysis/line-storyboard";
 import { PIECE_NAME } from "../../domain/analysis/board-relations";
-import { scanHint } from "../../domain/analysis/forcing-moves";
+import {
+  directCaptureReply,
+  scanHint,
+} from "../../domain/analysis/forcing-moves";
 import type { WhyInput } from "../../domain/analysis/why-packet";
 import {
   sacrificeStoryboard,
@@ -51,8 +65,22 @@ import {
 } from "../../domain/game/exploration-intent";
 import type { MomentAttemptRecord } from "../../domain/progress/types";
 import { attemptXp } from "../../domain/progress/xp";
+import {
+  CALCULATE_START,
+  chooseLine,
+  confirmLine,
+  LINE_HOLDS,
+  LINE_TAG,
+  LINE_TOO_SHORT,
+  brokenLineFrames,
+  lineMarks,
+  playedOutLine,
+  splitLabel,
+  unreadLine,
+} from "./say-line";
 import { chipsFor, type SanMove } from "../../domain/session/chips";
 import type { MomentGoal } from "../../domain/session/moment-goal";
+import type { PositionInput } from "../../domain/analysis/position-packet";
 import type { DangerReading } from "../../application/route-question/read-danger";
 import {
   advanceSpot,
@@ -63,6 +91,7 @@ import {
   startSpot,
   type DangerMoment,
   type SpotState,
+  explainSpotDanger,
 } from "../../domain/session/spot-danger";
 import {
   advanceSession,
@@ -73,20 +102,28 @@ import {
 } from "../../domain/session/session";
 import type {
   Attempt,
+  Calculation,
   Chip,
   FeedbackTier,
   MomentResult,
 } from "../../domain/session/types";
 import type { Result } from "../../shared/result/result";
 import type { HintPick } from "../../application/route-question/pick-hint";
+import { voiceNotation } from "../../domain/game/voice-notation";
+import type { DangerCoachingContext } from "../../application/route-question/question-router";
 import { AskBar } from "../../shared/rook/AskBar";
 import { useRookNarration } from "../../shared/rook/use-rook-narration";
 import { echoOf } from "../../shared/rook/echo";
-import { voiceMoves, voiceNotation } from "./voice-move";
+import { voiceMoves } from "./voice-move";
 import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter, type RookMood } from "../../shared/rook/RookCharacter";
+import { RookCompanionPanel } from "../../shared/rook/RookCompanion";
+import {
+  rookQuestion,
+  useRookCompanion,
+} from "../../shared/rook/rook-companion-state";
 import {
   Button,
   ChipRow,
@@ -96,7 +133,12 @@ import {
   Ring,
   Sheet,
 } from "../../shared/ui/primitives";
-import { ChessBoard, type BoardOutline } from "../board/ChessBoard";
+import { playMoveSound, playSound } from "../../shared/ui/sound-effects";
+import {
+  ChessBoard,
+  type BoardBadge,
+  type BoardOutline,
+} from "../board/ChessBoard";
 import { departureBadges } from "../board/departure-badges";
 import { useEvalBar } from "../board/use-eval-bar";
 import {
@@ -138,6 +180,9 @@ export interface MomentSpec extends MomentPosition {
   readonly previousMove?:
     | { readonly fen: string; readonly uci: string }
     | undefined;
+  // "Calculate it": the player gives the whole line before anything is
+  // played (owner decision, 29 November 2026). Absent on a Spot puzzle.
+  readonly calculate?: true | undefined;
 }
 
 interface BoardView {
@@ -151,7 +196,22 @@ interface BoardView {
   readonly control?: StoryFrame["control"];
   // The piece a "Why does it work?" storyboard is heading for.
   readonly goal?: StoryGoal | undefined;
+  // Numbers on the squares of a spoken line.
+  readonly badges?: readonly BoardBadge[] | undefined;
 }
+
+// "Say your line" (owner decision, 29 November 2026): the player says a
+// whole line, confirms what Rook read, and Stockfish checks every move.
+type LineMode =
+  | { readonly kind: "off" }
+  | { readonly kind: "listening" }
+  | {
+      readonly kind: "choose";
+      readonly reading: Extract<LineReading, { kind: "choose" }>;
+    }
+  | { readonly kind: "confirm"; readonly moves: readonly Move[] }
+  | { readonly kind: "broke" }
+  | { readonly kind: "held" };
 
 interface Say {
   readonly text: ReactNode;
@@ -166,6 +226,12 @@ interface Story {
   readonly frames: readonly StoryFrame[];
   readonly step: number;
   readonly mood: RookMood;
+  readonly calculationReplay?:
+    | {
+        readonly breakStep: number;
+        readonly playing: boolean;
+      }
+    | undefined;
   // The moves of a line the player can branch from at their own turns:
   // frame i plays moves[i].
   readonly moves?: readonly string[] | undefined;
@@ -390,6 +456,9 @@ const voiceAliases: Readonly<Record<string, readonly string[]>> = {
 const SEARCH = Symbol("search");
 // SLO-013: a complete verified explanation within 20 seconds.
 const WHY_BUDGET_MS = 20_000;
+// Beside words the cloud model wrote and the fact check passed, so the
+// player can tell them from Rook's code-written captions.
+const CHECKED_CLOUD_TAG = "Gemini Flash · checked against the board";
 
 // The one option a reply to "Which move?" names, if exactly one fits.
 function pickedChoice<T extends { readonly move: SanMove }>(
@@ -440,10 +509,13 @@ const WHAT_IF_QUESTION =
 // Questions asking for a reason, answered by code once the move is known.
 const WHY_QUESTION =
   /^\s*(?:why|how come|explain|what(?:'s| is| was) the point)\b/i;
+const POSITION_GUIDANCE =
+  /^\s*(?:what (?:am i|are we|(?:should|do) (?:i|we)) (?:be )?(?:look(?:ing)? for|watch(?:ing)? for|focus(?:ing)? on|think(?:ing)? about|pay(?:ing)? attention to|notice|consider)|what(?:'s| is) (?:going on|the (?:plan|idea|goal)))(?: (?:here|right now|in this position|on this board))?[.!?]*\s*$/i;
 
 // What Rook can answer, said when a question does not reach a move.
 const ANSWERABLE =
-  "I can explain a move. Name it, like “why Qxg5?”, or describe it, like “why would the queen take?”";
+  "Ask about a move by naming it, or describe what you want to check.";
+const NO_OPEN_ANSWER = "I couldn’t answer that from the checked board facts.";
 
 function legalMoves(
   fen: string,
@@ -478,6 +550,9 @@ function withoutAnswer(
   return at === -1 ? line : line.slice(0, at);
 }
 
+// Below this gap Rook calls a different good move as good as the best one.
+const LITTLE_BETTER_CP = 10;
+
 export function MomentScreen({
   moment,
   online,
@@ -494,7 +569,11 @@ export function MomentScreen({
   readsAloud = false,
   readDanger,
   pickHint,
+  splitLine,
   explainWhy,
+  answerOpen,
+  models,
+  askFlash,
   assessPosition,
 }: {
   readonly moment: MomentSpec;
@@ -544,17 +623,53 @@ export function MomentScreen({
   // Spot the danger: the on-device model matches typed words to the checked
   // danger facts. Absent when no on-device model is ready.
   readonly readDanger?:
-    | ((text: string, signal: AbortSignal) => Promise<DangerReading>)
+    | ((
+        text: string,
+        signal: AbortSignal,
+        coaching?: DangerCoachingContext,
+      ) => Promise<DangerReading>)
     | undefined;
   // Hints that fit the player's answer: the on-device model picks one of the
   // hints code built for the position. Absent without an on-device model.
   readonly pickHint?:
     | ((text: string, signal: AbortSignal) => Promise<HintPick | undefined>)
     | undefined;
+  // "Say your line": the hybrid model cuts unpunctuated speech into moves.
+  // Absent without a model; code still reads a punctuated or typed line.
+  readonly splitLine?: LineSplitPort | undefined;
   // Online: why the move is good, written from checked facts and checked
   // again before it is returned. undefined keeps the code caption.
   readonly explainWhy?:
     | ((input: WhyInput, signal: AbortSignal) => Promise<string | undefined>)
+    | undefined;
+  // Online through Firebase AI Logic: an open question while solving,
+  // answered from checked board facts that never name the answer and
+  // checked again before it is returned. undefined keeps the code answer.
+  readonly answerOpen?:
+    | ((
+        question: { readonly text: string } & PositionInput,
+        signal: AbortSignal,
+      ) => Promise<string | undefined>)
+    | undefined;
+  // Which models can read and answer right now, so Rook can say plainly
+  // when the one a question needs is missing instead of switching silently.
+  readonly models?:
+    | {
+        readonly nano: boolean;
+        readonly flash: "ready" | "offline";
+      }
+    | undefined;
+  // Re-reads a question with Gemini Flash only, for "Ask Flash".
+  readonly askFlash?:
+    | ((
+        question: {
+          text: string;
+          fen: string;
+          boardMoveUci?: string | undefined;
+          boardMoveSan?: string | undefined;
+        },
+        signal: AbortSignal,
+      ) => Promise<QuestionOutcome>)
     | undefined;
   // Stockfish's reading of a position, for the bar beside the board. The bar
   // waits until the moment is solved or shown, so it never hints the answer.
@@ -574,10 +689,19 @@ export function MomentScreen({
   // answer "Is something of yours in trouble?".
   const spotActive = danger !== undefined && spot.kind !== "finding";
   const looking = danger !== undefined && spotting(spot);
+  // The last question Nano read, while "Ask Flash" can re-read it.
+  const [flashRetry, setFlashRetry] = useState<{
+    readonly question: Parameters<typeof askRook>[0];
+    readonly discussedMove: Move | undefined;
+  }>();
+  // A move from the preceding question, tied to the board it was asked on.
+  const moveQuestion = useRef<Move | undefined>(undefined);
   const [say, setSay] = useState<Say>({
     text: danger
       ? spotLine(danger, moment.fen, startSpot)
-      : "Take your time. Look for checks, captures and threats.",
+      : moment.calculate
+        ? CALCULATE_START
+        : "Take your time. Look for checks, captures and threats.",
     mood: "idle",
   });
   const [story, setStory] = useState<Story | undefined>();
@@ -621,6 +745,17 @@ export function MomentScreen({
   }>();
   const [sheet, setSheet] = useState<"celebrate" | "missed" | undefined>();
   const [saveError, setSaveError] = useState(false);
+  // "Calculate it": the puzzle opens ready for the player's line.
+  const calculating = moment.calculate === true;
+  const [line, setLine] = useState<LineMode>(
+    calculating ? { kind: "listening" } : { kind: "off" },
+  );
+  // The line the player is playing out on the board, for both sides.
+  const [built, setBuilt] = useState<readonly Move[]>([]);
+  // The last line checked; a line that held is kept over a later one.
+  const [calculation, setCalculation] = useState<Calculation | undefined>();
+  const withCalculation = (outcome: MomentResult): MomentResult =>
+    calculation ? { ...outcome, calculation } : outcome;
   // The last "X is better than Y" Rook said, for "How sure?".
   const [claim, setClaim] = useState<Claim | undefined>();
   // Created in the effect so StrictMode's mount, unmount and remount leaves a
@@ -655,6 +790,11 @@ export function MomentScreen({
   const solvedUci = solvedLine[0] ?? moment.bestUci;
   // Solved with the move the player found in the real game.
   const gameMove = moment.playedInGame;
+  // A chance the player took in the real game.
+  const tookInGame =
+    moment.game && gameMove?.uci === moment.bestUci
+      ? { ...moment.game, san: gameMove.san }
+      : undefined;
   const foundInGame =
     moment.game && gameMove?.uci === solvedUci
       ? { ...moment.game, san: gameMove.san }
@@ -810,7 +950,9 @@ export function MomentScreen({
             : current;
         });
         setSay((current) =>
-          current.text === codeCaption ? { ...current, text } : current,
+          current.text === codeCaption
+            ? { ...current, text, understood: CHECKED_CLOUD_TAG }
+            : current,
         );
       });
     return () => {
@@ -871,7 +1013,7 @@ export function MomentScreen({
   // has checked the move.
   function showPlayed(uci: string, previewTag?: string, from = moment.fen) {
     try {
-      const after = new Chess(from).move(uciMove(uci)).after;
+      const { after, san } = new Chess(from).move(uciMove(uci));
       setView({
         fen: after,
         lastMoveUci: uci,
@@ -879,8 +1021,10 @@ export function MomentScreen({
         outlines: [],
         previewTag,
       });
+      return san;
     } catch {
       // An illegal move stays off the board; the check says so.
+      return undefined;
     }
   }
 
@@ -901,15 +1045,57 @@ export function MomentScreen({
     }
     setStory(next);
     setSelected(undefined);
-    setView(frameView(frame));
-    setSay({ text: frame.caption, mood: next.mood, understood });
+    setView({
+      ...frameView(frame),
+      previewTag: next.calculationReplay
+        ? next.step <= next.calculationReplay.breakStep
+          ? "Your line"
+          : "Rook’s reply"
+        : undefined,
+    });
+    setSay({
+      text: frame.caption,
+      mood: next.mood,
+      understood:
+        understood ??
+        (whyText !== undefined && frame.caption === whyText
+          ? CHECKED_CLOUD_TAG
+          : undefined),
+    });
   }
 
   function stepTo(step: number) {
     if (!story || busy) return;
     const clamped = Math.max(0, Math.min(story.frames.length - 1, step));
-    if (clamped !== story.step) openStory({ ...story, step: clamped });
+    if (clamped !== story.step)
+      openStory({
+        ...story,
+        step: clamped,
+        calculationReplay: story.calculationReplay
+          ? { ...story.calculationReplay, playing: false }
+          : undefined,
+      });
   }
+
+  const playCalculationStep = useEffectEvent(() => {
+    if (!story?.calculationReplay?.playing || busy) return;
+    openStory({ ...story, step: story.step + 1 });
+  });
+
+  useEffect(() => {
+    if (
+      busy ||
+      !story?.calculationReplay?.playing ||
+      story.step >= story.calculationReplay.breakStep
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      playCalculationStep();
+    }, 850);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [story, busy]);
 
   function onStepKey(event: KeyboardEvent<HTMLDivElement>) {
     if (!story) return;
@@ -952,7 +1138,7 @@ export function MomentScreen({
   async function tryMove(uci: string) {
     setSelected(undefined);
     const before = view;
-    showPlayed(uci);
+    playMoveSound(showPlayed(uci));
     setSay({ text: "Let me see…", mood: "think" });
     const checked = await whileBusy(checkMove(uci, controller.current.signal));
     if (!checked.ok) {
@@ -963,11 +1149,15 @@ export function MomentScreen({
       });
       return;
     }
-    const { attempt, afterFen, replyFen, replySan, line } = checked.value;
+    const { attempt, afterFen, replyFen, replySan, line, gapCp } =
+      checked.value;
     send({ kind: "try", attempt });
     setTryLines((current) => new Map(current).set(attempt.uci, line));
     if (attempt.tier === "best") {
-      setSolvedLine(line);
+      // A different good move solves it, but "why" and the what-ifs stay on
+      // Rook's best move (owner decision, 28 November 2026).
+      const otherMove = attempt.uci !== moment.bestUci;
+      if (!otherMove) setSolvedLine(line);
       setView({
         fen: afterFen,
         lastMoveUci: attempt.uci,
@@ -981,7 +1171,13 @@ export function MomentScreen({
           ? `You found ${moment.playedInGame.san} in the game too. `
           : "";
       setSay({
-        text: `${again}Want to see why it works, or what I could have tried instead? Or tap Done.`,
+        text: otherMove
+          ? `${again}${
+              (gapCp ?? 0) >= LITTLE_BETTER_CP
+                ? `That works, but ${bestSan} was a little better.`
+                : `That works as well as ${bestSan}.`
+            } Want to see why ${bestSan} works, or what I could have tried instead? Or tap Done.`
+          : `${again}Want to see why it works, or what I could have tried instead? Or tap Done.`,
         mood: "happy",
       });
       return;
@@ -1352,6 +1548,48 @@ export function MomentScreen({
     return true;
   }
 
+  // Open-ended position guidance uses the checked Flash explanation. Once
+  // solved, a request for guidance can open the verified line directly.
+  async function openQuestion(text: string): Promise<void> {
+    if (!solving) {
+      if (POSITION_GUIDANCE.test(text) && answerStory.frames.length > 0)
+        openStory(answerStory);
+      else setSay({ text: NO_OPEN_ANSWER, mood: "idle" });
+      return;
+    }
+    if (!online || models?.flash === "offline") {
+      setSay({
+        text: "I can’t answer an open question about this position offline.",
+        mood: "idle",
+      });
+      return;
+    }
+    if (!answerOpen) {
+      setSay({ text: NO_OPEN_ANSWER, mood: "idle" });
+      return;
+    }
+    const signal = controller.current.signal;
+    setSay({ text: "Let me think…", mood: "think" });
+    const answer = await whileBusy(
+      answerOpen(
+        {
+          text,
+          fen: view.fen,
+          learner: learnerColor,
+          goal: moment.goal.prompt,
+          hiddenUci: moment.bestUci,
+        },
+        signal,
+      ),
+    ).catch(() => undefined);
+    if (signal.aborted) return;
+    setSay({
+      text: answer ?? NO_OPEN_ANSWER,
+      mood: "idle",
+      understood: answer === undefined ? undefined : CHECKED_CLOUD_TAG,
+    });
+  }
+
   async function preview(uci: string, understood?: string) {
     // A what-if that names the answer while solving would solve it for the
     // player: they commit every move (owner decision, 28 November 2026).
@@ -1419,6 +1657,15 @@ export function MomentScreen({
       outlines: answer.outlines,
     }));
     setSay({ text: answer.text, mood: "idle", understood });
+    if (
+      !readsAloud &&
+      !handsFree &&
+      !narration.speaking &&
+      !listening &&
+      (answer.arrows.length > 0 || answer.outlines.length > 0)
+    ) {
+      playSound("rookReveal");
+    }
   }
 
   // Spot the danger. Spotting is feedback only: nothing here is sent to the
@@ -1459,10 +1706,23 @@ export function MomentScreen({
     }
     setSay({ text: "Let me think…", mood: "think" });
     const signal = controller.current.signal;
-    const reading = await whileBusy(readDanger(text, signal));
+    const reading = await whileBusy(
+      readDanger(text, signal, {
+        goal: danger.question,
+        usedHelp: session.helped,
+      }),
+    );
     if (signal.aborted) return;
     if (reading.kind === "unrouted") {
       setSay({ text: fallback, mood: "hmm" });
+      return;
+    }
+    if (reading.kind === "request-hint") {
+      spotHintOnBoard(reading.understood);
+      return;
+    }
+    if (reading.kind === "request-explanation") {
+      showSpotExplanation(reading.understood);
       return;
     }
     const next = advanceSpot(danger, moment.fen, spot, {
@@ -1499,9 +1759,20 @@ export function MomentScreen({
     });
   }
 
-  function spotHintOnBoard() {
+  function showSpotExplanation(understood?: string) {
+    if (!danger) return;
+    const explanation = explainSpotDanger(danger, moment.fen);
+    if (!explanation) return;
+    send({ kind: "help" });
+    setStory(undefined);
+    setView(spotView({ kind: "spotted", factId: explanation.factId }));
+    setSay({ text: explanation.text, mood: "idle", understood });
+  }
+
+  function spotHintOnBoard(understood?: string) {
     if (!danger) return;
     const hint = spotHint(danger, moment.fen);
+    if (hint) send({ kind: "help" });
     setStory(undefined);
     setView({
       ...start,
@@ -1510,6 +1781,7 @@ export function MomentScreen({
     setSay({
       text: hint?.text ?? spotLine(danger, moment.fen, spot),
       mood: "idle",
+      understood,
     });
   }
 
@@ -1534,7 +1806,17 @@ export function MomentScreen({
   }
 
   function reset() {
+    moveQuestion.current = undefined;
+    setFlashRetry(undefined);
     setClaim(undefined);
+    setBuilt([]);
+    setLine((current) =>
+      current.kind === "held"
+        ? current
+        : calculating
+          ? { kind: "listening" }
+          : { kind: "off" },
+    );
     if (spotActive) {
       showSpot(spot);
       return;
@@ -1567,16 +1849,203 @@ export function MomentScreen({
     openStory({ ...answerStory, mood: "warm" });
   }
 
-  async function finish(kind: "finish" | "finish-spot"): Promise<boolean> {
+  // Only a Calculate puzzle takes a line; a Spot puzzle stays an unaided
+  // test (owner decision, 29 November 2026).
+  const lineAvailable = calculating && solving;
+
+  function startLine() {
+    setChoices(undefined);
+    setConfirm(undefined);
+    setVoiceOffer(undefined);
+    setStory(undefined);
+    setClaim(undefined);
+    setBuilt([]);
+    setLine({ kind: "listening" });
+    setView({ ...start, arrows: ghostArrows(attempts), outlines: [] });
+    setSay({ text: CALCULATE_START, mood: "idle" });
+    narration.cancel();
+    // The microphone stays the player's choice: they type, or tap Speak.
+  }
+
+  function stopLine() {
+    setBuilt([]);
+    setLine(calculating ? { kind: "listening" } : { kind: "off" });
+    if (listening) voice.cancel();
+    setView({ ...start, arrows: ghostArrows(attempts), outlines: [] });
+    setSay({
+      text: "Your move. Look for checks, captures and threats.",
+      mood: "idle",
+    });
+  }
+
+  function showLineReading(reading: LineReading) {
+    const understood = splitLabel(reading.by);
+    const marks = lineMarks(reading.moves);
+    setView({
+      ...start,
+      arrows: marks.arrows,
+      outlines: [],
+      badges: marks.badges,
+      previewTag: reading.moves.length > 0 ? LINE_TAG : undefined,
+    });
+    switch (reading.kind) {
+      case "line":
+        if (reading.moves.length < MIN_LINE_PLIES) {
+          setLine({ kind: "listening" });
+          setSay({ text: LINE_TOO_SHORT, mood: "hmm", understood });
+          return;
+        }
+        setLine({ kind: "confirm", moves: reading.moves });
+        setSay({ text: confirmLine(reading.moves), mood: "idle", understood });
+        return;
+      case "choose":
+        setLine({ kind: "choose", reading });
+        setSay({ text: chooseLine(reading.part), mood: "hmm", understood });
+        return;
+      case "unread":
+        setLine({ kind: "listening" });
+        setSay({ text: unreadLine(reading.part), mood: "hmm", understood });
+        return;
+    }
+  }
+
+  // A move on the board while calculating adds to the line, for either side.
+  function buildLine(fen: string, uci: string) {
+    let move: Move;
+    try {
+      move = new Chess(fen).move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+      });
+    } catch {
+      return;
+    }
+    const moves = [...(fen === moment.fen ? [] : built), move];
+    showBuilt(moves);
+  }
+
+  function showBuilt(moves: readonly Move[]) {
+    setBuilt(moves);
+    setSelected(undefined);
+    const last = moves.at(-1);
+    if (!last) {
+      startLine();
+      return;
+    }
+    const marks = lineMarks(moves);
+    setView({
+      fen: last.after,
+      lastMoveUci: last.lan,
+      animate: true,
+      arrows: marks.arrows,
+      outlines: [],
+      badges: marks.badges,
+      previewTag: LINE_TAG,
+    });
+    setLine({ kind: "confirm", moves });
+    setSay({ text: playedOutLine(moves), mood: "idle" });
+  }
+
+  async function readLine(text: string) {
+    setBuilt([]);
+    const signal = controller.current.signal;
+    const reading = await whileBusy(
+      readSpokenLine({ text, fen: moment.fen, splitter: splitLine, signal }),
+    );
+    if (!signal.aborted) showLineReading(reading);
+  }
+
+  async function checkMyLine(moves: readonly Move[]) {
+    const uci = moves.map(({ lan }) => lan);
+    const explore: SessionEvent = {
+      kind: "explore",
+      key: `line:${uci.join(" ")}`,
+    };
+    // Nothing else changes the session while the line is checked.
+    const before = session;
+    const signal = controller.current.signal;
+    const checked = await whileBusy(
+      checkLine({
+        position: moment,
+        line: uci,
+        analyze: analyzePosition,
+        signal,
+      }),
+    );
+    if (signal.aborted) return;
+    if (!checked.ok) {
+      setSay({ text: "I couldn’t check that line. Try again.", mood: "hmm" });
+      return;
+    }
+    if (checked.value.kind !== "holds") send(explore);
+    const verdict = checked.value;
+    if (verdict.kind === "too-short") {
+      setLine({ kind: "listening" });
+      setSay({ text: LINE_TOO_SHORT, mood: "hmm" });
+      return;
+    }
+    if (verdict.kind === "holds") {
+      setCalculation({ line: uci, holds: true });
+      setLine({ kind: "held" });
+      const [first] = moves;
+      // The held line is the find: its first move is the try. With no
+      // broken line or hint before it, it is spotted.
+      if (first) {
+        // The try already counts as one exploration; the line is that try.
+        const solved = advanceSession(before, {
+          kind: "try",
+          attempt: { uci: first.lan, san: first.san, tier: "best" },
+        });
+        setSession(solved);
+        void celebrate("finish", solved);
+      }
+      const last = moves.at(-1);
+      setView({
+        fen: last?.after ?? moment.fen,
+        lastMoveUci: last?.lan,
+        animate: true,
+        arrows: [],
+        outlines: [],
+        previewTag: LINE_TAG,
+      });
+      setSay({ text: LINE_HOLDS, mood: "happy" });
+      return;
+    }
+    setCalculation((current) =>
+      current?.holds ? current : { line: uci, holds: false },
+    );
+    // A broken line costs nothing, but the next line is a retry.
+    send({ kind: "help" });
+    setBuilt([]);
+    setLine({ kind: "broke" });
+    const frames = brokenLineFrames(verdict, moves, learnerColor);
+    if (frames.length === 0) return;
+    openStory({
+      start: moment.fen,
+      frames,
+      step: 0,
+      mood: "cool",
+      calculationReplay: { breakStep: verdict.ply, playing: true },
+    });
+  }
+
+  // `from` is the session to finish, when the caller has just advanced it.
+  async function finish(
+    kind: "finish" | "finish-spot",
+    from: MomentSession = session,
+  ): Promise<boolean> {
     if (busy || (kind === "finish-spot" && spot.kind !== "spotted"))
       return false;
-    const next = advanceSession(session, { kind });
-    if (next === session || next.state.kind !== "done") return false;
+    const next = advanceSession(from, { kind });
+    if (next === from || next.state.kind !== "done") return false;
     setSaveError(false);
     const signal = controller.current.signal;
     try {
       if (trackProgress)
-        await whileBusy(Promise.resolve(onComplete(next.state.result)));
+        await whileBusy(
+          Promise.resolve(onComplete(withCalculation(next.state.result))),
+        );
     } catch {
       if (!signal.aborted) setSaveError(true);
       return false;
@@ -1586,8 +2055,15 @@ export function MomentScreen({
     return true;
   }
 
-  async function celebrate(kind: "finish" | "finish-spot") {
-    if (await finish(kind)) setSheet("celebrate");
+  async function celebrate(
+    kind: "finish" | "finish-spot",
+    from: MomentSession = session,
+  ) {
+    if (await finish(kind, from)) {
+      setSheet("celebrate");
+      if (!handsFree && !narration.speaking && !listening)
+        playSound("momentComplete");
+    }
   }
 
   function legalAt(fen: string, uci: string): boolean {
@@ -1595,6 +2071,7 @@ export function MomentScreen({
   }
 
   function act(action: RoutedAction, understood?: string) {
+    moveQuestion.current = undefined;
     setConfirm(undefined);
     setChoices(undefined);
     const fen = view.fen;
@@ -1913,7 +2390,11 @@ export function MomentScreen({
 
   // A typed question is answered where the player is looking. Anything that
   // would move the board is offered as a button instead of done.
-  function answerInPlace(action: RoutedAction, understood: string) {
+  function answerInPlace(
+    action: RoutedAction,
+    understood: string,
+    discussedMove?: Move,
+  ) {
     const offer = (label: string, text: string) => {
       setChoices(undefined);
       setConfirm({ kind: "confirm", action, label, understood });
@@ -1926,14 +2407,25 @@ export function MomentScreen({
           "I can play the answer for you. That ends this try.",
         );
         return;
-      case "scan":
+      case "scan": {
+        if (showDefenderHint(discussedMove, understood)) return;
         offer(
           "Mark it for me",
           "I can mark every check, capture and threat for you.",
         );
         return;
+      }
       case "why":
       case "what-if": {
+        if (
+          solving &&
+          atStart &&
+          !view.previewTag &&
+          action.uci !== moment.bestUci
+        )
+          moveQuestion.current = new Chess(view.fen)
+            .moves({ verbose: true })
+            .find(({ lan }) => lan === action.uci);
         const found = reasonInPlace(action.uci);
         if (found === SEARCH) {
           setChoices(undefined);
@@ -2108,7 +2600,25 @@ export function MomentScreen({
     return undefined;
   }
 
+  function showDefenderHint(move: Move | undefined, understood?: string) {
+    if (!solving || view.previewTag || move?.before !== view.fen) return false;
+    const defence = directCaptureReply(move);
+    if (!defence) return false;
+    send({ kind: "explore", key: "ask:scan" }, { kind: "help" });
+    showAnswer(
+      {
+        text: `Look at my ${PIECE_NAME[defence.piece]} on ${defence.from}. It can take your ${PIECE_NAME[move.piece]} if you play ${move.san}. What could you change first?`,
+        arrows: [{ from: defence.from, to: defence.to, kind: "reply" }],
+        outlines: [{ square: defence.from, tone: "coral" }],
+      },
+      understood,
+    );
+    return true;
+  }
+
   async function ask(text: string) {
+    const discussedMove = moveQuestion.current;
+    moveQuestion.current = undefined;
     setVoiceOffer(undefined);
     // A reply to "Which move?" is read against the options first: the move,
     // either of its squares, or the words, among those options only.
@@ -2275,37 +2785,91 @@ export function MomentScreen({
         return;
       }
     }
+    if (POSITION_GUIDANCE.test(text)) {
+      if (!showDefenderHint(discussedMove)) await openQuestion(text);
+      return;
+    }
     setSay({ text: "Let me think…", mood: "think" });
     const boardMove = resolved ?? onFrame;
-    const outcome = await whileBusy(
-      askRook(
-        {
-          text,
-          fen: view.fen,
-          boardMoveUci: boardMove?.uci,
-          boardMoveSan: boardMove?.san,
-        },
-        controller.current.signal,
-      ),
+    const question = {
+      text,
+      fen: view.fen,
+      boardMoveUci: boardMove?.uci,
+      boardMoveSan: boardMove?.san,
+    };
+    const signal = controller.current.signal;
+    const outcome = await whileBusy(askRook(question, signal)).catch(
+      () => ({ kind: "unrouted" }) as const,
     );
+    if (signal.aborted) return;
+    await answer(question, outcome, discussedMove);
+  }
+
+  // "Ask Flash": the last question Nano read, read again by Gemini Flash on
+  // the player's key.
+  async function rereadWithFlash() {
+    if (!flashRetry || !askFlash) return;
+    const { question, discussedMove } = flashRetry;
+    setFlashRetry(undefined);
+    setSay({ text: "Let me think…", mood: "think" });
+    const outcome = await whileBusy(
+      askFlash(question, controller.current.signal),
+    );
+    await answer(question, outcome, discussedMove);
+  }
+
+  // Acts on what a model understood. A question Nano read can be re-read by
+  // Flash with "Ask Flash"; a question no model on hand can read gets a
+  // plain reason, never a silent switch of model.
+  async function answer(
+    question: Parameters<typeof askRook>[0],
+    outcome: QuestionOutcome,
+    discussedMove: Move | undefined,
+  ) {
+    const { text } = question;
+    const byNano =
+      outcome.kind !== "unrouted" &&
+      outcome.understood.startsWith("Gemini Nano");
+    setFlashRetry(
+      byNano && models?.flash === "ready" && askFlash
+        ? { question, discussedMove }
+        : undefined,
+    );
+    if (
+      outcome.kind === "unrouted" &&
+      models &&
+      !models.nano &&
+      models.flash !== "ready"
+    ) {
+      setSay({
+        text: "Reading a question in words needs Gemini Nano on this device, or internet. You can name a move to ask about it.",
+        mood: "hmm",
+      });
+      return;
+    }
+    const open =
+      outcome.kind === "unrouted" ||
+      ((outcome.kind === "act" || outcome.kind === "confirm") &&
+        (outcome.action.kind === "something-else" ||
+          outcome.action.kind === "plan"));
+    if (open) {
+      await openQuestion(text);
+      return;
+    }
     switch (outcome.kind) {
       case "act":
         if (movesBoard(outcome.action)) {
-          answerInPlace(outcome.action, outcome.understood);
+          answerInPlace(outcome.action, outcome.understood, discussedMove);
           return;
         }
         act(outcome.action, outcome.understood);
         return;
       case "confirm":
-        if (outcome.action.kind === "something-else") {
-          setSay({ text: ANSWERABLE, mood: "hmm" });
-          return;
-        }
         // Answering never moves the board, so only ending the moment is
         // confirmed; anything that would move the board becomes a button.
         if (outcome.action.kind !== "done") {
           if (movesBoard(outcome.action))
-            answerInPlace(outcome.action, outcome.understood);
+            answerInPlace(outcome.action, outcome.understood, discussedMove);
           else act(outcome.action, outcome.understood);
           return;
         }
@@ -2323,8 +2887,6 @@ export function MomentScreen({
           understood: outcome.understood,
         });
         return;
-      case "unrouted":
-        setSay({ text: ANSWERABLE, mood: "hmm" });
     }
   }
 
@@ -2334,16 +2896,28 @@ export function MomentScreen({
   const boardFen =
     busy || (spotActive && !looking)
       ? undefined
-      : solving
-        ? atStart && !view.previewTag
-          ? moment.fen
-          : exploringMiss
-            ? view.fen
-            : undefined
-        : (branch?.fen ?? rookTurn?.fen ?? view.fen);
+      : calculating &&
+          solving &&
+          (line.kind === "listening" || line.kind === "confirm")
+        ? view.fen
+        : solving
+          ? atStart && !view.previewTag
+            ? moment.fen
+            : exploringMiss
+              ? view.fen
+              : undefined
+          : (branch?.fen ?? rookTurn?.fen ?? view.fen);
 
   function commitBoardMove(fen: string, uci: string) {
     setVoiceOffer(undefined);
+    if (
+      calculating &&
+      solving &&
+      (line.kind === "listening" || line.kind === "confirm")
+    ) {
+      buildLine(fen, uci);
+      return;
+    }
     if (solving && fen === moment.fen) void tryMove(uci);
     else if (branch) void tryFrom(branch, uci);
     else if (rookTurn) void rookAlternative(rookTurn, uci);
@@ -2372,7 +2946,7 @@ export function MomentScreen({
   }
 
   const lastMiss = attempts.findLast(({ tier }) => tier !== "best");
-  const chips: readonly Chip[] = confirm
+  const codeChips: readonly Chip[] = confirm
     ? []
     : chipsFor(kind, {
         fen: view.fen,
@@ -2390,13 +2964,25 @@ export function MomentScreen({
         opening: openingFrames.length > 0,
         spotTheDanger: danger !== undefined,
       });
+  const askFlashChip = {
+    id: "ask-flash",
+    label: "Ask Flash",
+    action: { kind: "ask-flash" },
+  } as const;
+  const chips: readonly (Chip | typeof askFlashChip)[] =
+    flashRetry && !confirm ? [...codeChips, askFlashChip] : codeChips;
+  // The side to move on the board shown, for its label; the heading names
+  // the player's side, which is the task, whatever frame is on the board.
   const turn = view.fen.split(" ")[1] === "w" ? "White" : "Black";
+  const side = learnerColor === "w" ? "White" : "Black";
   // Try again is the reset after a not-best move; Reset covers everything
   // else that changed the board: previews, answers and storyboards.
   // Neither shows while a played move waits on the engine.
   const tryAgain = !busy && exploringMiss;
   const showReset =
     !busy &&
+    // "Start again" resets a line being given.
+    !(calculating && (line.kind === "confirm" || line.kind === "choose")) &&
     kind !== "done" &&
     sheet === undefined &&
     !tryAgain &&
@@ -2408,9 +2994,14 @@ export function MomentScreen({
       view.arrows.length > ghostArrows(attempts).length);
   const stepper = story && story.frames.length > 1 ? story : undefined;
   const stepText = stepper ? stepLabel(stepper) : undefined;
+  const replayPending =
+    story?.calculationReplay !== undefined &&
+    story.step < story.frames.length - 1;
+  const showingBreak =
+    replayPending && story.step === story.calculationReplay.breakStep;
   const back = story?.back;
   const missed = attempts.filter((attempt) => attempt.tier !== "best");
-  const xp = result ? attemptXp(result) : 0;
+  const xp = result ? attemptXp(withCalculation(result)) : 0;
   // A plan's goal marks its pieces on the bare starting board while the
   // player is solving; any answer drawn on the board replaces them.
   // Spot the danger draws only what the player found.
@@ -2654,11 +3245,13 @@ export function MomentScreen({
     listen.current = voice.start;
     stopListening.current = voice.cancel;
     heard.current = (text) => {
-      if (busy) return;
+      if (busy || replayPending) return;
       if (handsFree) setHeardTurn((turn) => turn + 1);
       if (echoOf(text, lastRead.current)) return;
       const message = text.trim().slice(0, 400);
-      if (handsFree) void followVoice(message);
+      if (line.kind === "listening" || line.kind === "confirm")
+        void readLine(message);
+      else if (handsFree) void followVoice(message);
       else void ask(message);
     };
   });
@@ -2717,14 +3310,32 @@ export function MomentScreen({
 
   const reading = useEvalBar(view.fen, solved ? assessPosition : undefined);
   const balance = assessPosition ? (reading ?? "reserved") : undefined;
+  const companion = useRookCompanion();
+  const question = rookQuestion(say.text);
+  const mood = busy || interpretingVoice ? "think" : say.mood;
+  const caption =
+    companion &&
+    question &&
+    !say.understood &&
+    (say.text === question || say.text === `${question} Or tap Done.`)
+      ? undefined
+      : say.text;
+  const boardCaption = caption && (
+    <RookBubble
+      tone={companion ? "caption" : "default"}
+      understood={say.understood}
+    >
+      {caption}
+    </RookBubble>
+  );
 
   return (
     <div className="moment board-split">
       <div className="board-split__main">
         {danger ? (
-          <h1 className="moment__prompt moment__prompt--danger">
+          <h1 className="board-focus-heading moment__prompt--danger">
             <small>
-              {turn} to move · {moment.sourceLabel}
+              {side} to move · {moment.sourceLabel}
             </small>
             {spot.kind === "spotted"
               ? "Spotted it."
@@ -2736,11 +3347,13 @@ export function MomentScreen({
           </h1>
         ) : (
           <>
-            <h1 className="moment__prompt">
-              {turn} to move
+            <h1 className="board-focus-heading">
+              {side} to move
               <small>{moment.sourceLabel}</small>
             </h1>
-            <p className={`moment__goal moment__goal--${moment.goal.kind}`}>
+            <p
+              className={`board-focus-caption moment__goal moment__goal--${moment.goal.kind}`}
+            >
               {exploringMiss
                 ? "Try a move here or ask Rook."
                 : moment.goal.prompt}
@@ -2767,6 +3380,7 @@ export function MomentScreen({
           previewTag={view.previewTag}
           badges={[
             ...departureBadges(view.arrows),
+            ...(view.badges ?? []),
             ...(view.goal
               ? [
                   {
@@ -2792,12 +3406,14 @@ export function MomentScreen({
         />
       </div>
       <div className="board-split__aside" ref={voiceControls}>
-        <RookSays>
-          <RookCharacter
-            mood={busy || interpretingVoice ? "think" : say.mood}
-          />
-          <RookBubble understood={say.understood}>{say.text}</RookBubble>
-        </RookSays>
+        {companion
+          ? boardCaption
+          : boardCaption && (
+              <RookSays>
+                <RookCharacter mood={mood} />
+                {boardCaption}
+              </RookSays>
+            )}
         {stepper && (
           <div
             className="moment__stepper"
@@ -2830,13 +3446,13 @@ export function MomentScreen({
               )}
             </span>
             <Pill
-              aria-label="Next step"
+              aria-label={showingBreak ? "Show Rook’s reply" : "Next step"}
               onClick={() => {
                 stepTo(stepper.step + 1);
               }}
               aria-disabled={busy || stepper.step === stepper.frames.length - 1}
             >
-              ▶
+              {showingBreak ? "Rook’s reply ▶" : "▶"}
             </Pill>
           </div>
         )}
@@ -2875,17 +3491,41 @@ export function MomentScreen({
                 How sure?
               </Pill>
             )}
-            {showReset && (
+            {showReset && story?.calculationReplay === undefined && (
               <Pill onClick={reset} disabled={busy}>
                 ↺ Reset
               </Pill>
             )}
             {looking && (
-              <Pill onClick={spotHintOnBoard} disabled={busy}>
-                Hint
-              </Pill>
+              <>
+                <Pill
+                  onClick={() => {
+                    spotHintOnBoard();
+                  }}
+                  disabled={busy}
+                >
+                  Hint
+                </Pill>
+                <Pill
+                  onClick={() => {
+                    showSpotExplanation();
+                  }}
+                  disabled={busy}
+                >
+                  Show the danger
+                </Pill>
+              </>
             )}
-            {solving && !spotActive && (
+            {lineAvailable && line.kind === "broke" && !replayPending && (
+              <Button
+                className="moment__say-line"
+                onClick={startLine}
+                disabled={busy}
+              >
+                ↺ Try another line
+              </Button>
+            )}
+            {solving && !spotActive && !replayPending && (
               <>
                 <Pill
                   onClick={() => {
@@ -2914,6 +3554,56 @@ export function MomentScreen({
             ))}
           </ul>
         )}
+        <RookCompanionPanel
+          defaultOpen
+          mood={mood}
+          prompt={question}
+          onClose={() => {
+            if (handsFree) toggleHandsFree();
+            else voice.cancel();
+          }}
+        >
+          {companion && question && (
+            <p className="rook-companion-panel__prompt">{question}</p>
+          )}
+          <div className="rook-speech-dock">
+            <RookSpeechStatus
+              voice={handsFree ? { ...voice, cancel: toggleHandsFree } : voice}
+              onOnline={() => {
+                speechMode.current = "online";
+              }}
+            />
+            {kind !== "done" && spot.kind !== "spotted" && (
+              <AskBar
+                mode={online ? "online" : "offline"}
+                placeholder={
+                  line.kind === "listening" || line.kind === "confirm"
+                    ? "Say or type your line…"
+                    : looking && readDanger
+                      ? "Tell Rook what you see…"
+                      : undefined
+                }
+                onAsk={(text) => {
+                  if (line.kind === "listening" || line.kind === "confirm")
+                    void readLine(text);
+                  else void ask(text);
+                }}
+                onMic={() => {
+                  if (listening) {
+                    voice.stop();
+                    return;
+                  }
+                  narration.cancel();
+                  void voice.start();
+                }}
+                listening={listening}
+                handsFree={handsFree}
+                onHandsFree={toggleHandsFree}
+                disabled={busy || replayPending}
+              />
+            )}
+          </div>
+        </RookCompanionPanel>
         {spotActive ? (
           spot.kind === "spotted" &&
           kind !== "done" && (
@@ -2944,6 +3634,64 @@ export function MomentScreen({
               </button>
             </div>
           )
+        ) : line.kind === "confirm" || line.kind === "choose" ? (
+          <div className="ui-chip-row" role="group" aria-label="Your line">
+            {line.kind === "confirm" && (
+              <button
+                type="button"
+                className="ui-chip ui-chip--primary"
+                disabled={busy}
+                onClick={() => {
+                  void checkMyLine(line.moves);
+                }}
+              >
+                Check my line
+              </button>
+            )}
+            {line.kind === "choose" &&
+              line.reading.options.map((option) => (
+                <button
+                  key={option.lan}
+                  type="button"
+                  className="ui-chip ui-chip--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    showLineReading(continueSpokenLine(line.reading, option));
+                  }}
+                >
+                  {option.san}
+                </button>
+              ))}
+            {built.length > 0 ? (
+              <button
+                type="button"
+                className="ui-chip"
+                disabled={busy}
+                onClick={() => {
+                  showBuilt(built.slice(0, -1));
+                }}
+              >
+                ↶ Undo
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ui-chip"
+                disabled={busy}
+                onClick={startLine}
+              >
+                Say it again
+              </button>
+            )}
+            <button
+              type="button"
+              className="ui-chip"
+              disabled={busy}
+              onClick={stopLine}
+            >
+              Start again
+            </button>
+          </div>
         ) : offeredMove || confirm || choices ? (
           <div
             className="ui-chip-row"
@@ -3005,48 +3753,23 @@ export function MomentScreen({
         ) : (
           <ChipRow
             chips={chips}
-            disabled={busy}
+            disabled={busy || replayPending}
             busyId={busy ? busyChip : undefined}
             onSelect={(chip) => {
               // Read by whileBusy when the chip's action starts slow work.
               pressedChip.current = chip.id;
-              act(chip.action);
+              if (chip.action.kind === "ask-flash") void rereadWithFlash();
+              else {
+                setFlashRetry(undefined);
+                act(chip.action);
+              }
               pressedChip.current = undefined;
             }}
-          />
-        )}
-        {kind !== "done" && spot.kind !== "spotted" && (
-          <AskBar
-            mode={online ? "online" : "offline"}
-            placeholder={
-              looking && readDanger ? "Tell Rook what you see…" : undefined
-            }
-            onAsk={(text) => {
-              void ask(text);
-            }}
-            onMic={() => {
-              if (listening) {
-                voice.stop();
-                return;
-              }
-              narration.cancel();
-              void voice.start();
-            }}
-            listening={listening}
-            handsFree={handsFree}
-            onHandsFree={toggleHandsFree}
-            disabled={busy}
           />
         )}
         {saveError && sheet === undefined && (
           <p role="alert">Couldn’t save this position. Try Done again.</p>
         )}
-        <RookSpeechStatus
-          voice={handsFree ? { ...voice, cancel: toggleHandsFree } : voice}
-          onOnline={() => {
-            speechMode.current = "online";
-          }}
-        />
       </div>
       <Modal
         celebrate
@@ -3055,8 +3778,12 @@ export function MomentScreen({
           spottedThreat
             ? "Threat spotted"
             : result?.outcome === "spotted"
-              ? "You spotted it! ✨"
-              : "Found it on a retry"
+              ? calculating
+                ? "Calculated ✨"
+                : "You spotted it! ✨"
+              : calculating
+                ? "Found the line on a retry"
+                : "Found it on a retry"
         }
       >
         {moment.ideaName && !spottedThreat && (
@@ -3111,9 +3838,11 @@ export function MomentScreen({
       <Sheet open={sheet === "missed"} title="Not this time" tone="calm">
         <p className="moment__sheet-line">
           {moment.ideaName ? `The idea: ${moment.ideaName}. ` : ""}
-          {trackProgress
-            ? "It will come back, and you’ll know what to look for."
-            : "You can review this position again any time."}
+          {tookInGame
+            ? `You found ${tookInGame.san} against ${tookInGame.opponent}${tookInGame.day ? ` on ${tookInGame.day}` : ""}. Today it slipped by.${trackProgress ? " It will come back." : ""}`
+            : trackProgress
+              ? "It will come back, and you’ll know what to look for."
+              : "You can review this position again any time."}
         </p>
         {saveError && (
           <p role="alert">Couldn’t save this position. Try Continue again.</p>

@@ -6,6 +6,7 @@ import {
   piecesOf,
   staticExchange,
 } from "./board-relations";
+import { readingMemo } from "../shared/reading-memo";
 
 // Checked facts for "Spot the danger": in the position the player faces, which
 // of their pieces the opponent attacks, whether taking one wins material, and
@@ -73,7 +74,15 @@ function mateThreats(board: Chess, player: Color): DangerFact[] {
 
 // Facts for the side to move in `fen`, most serious first: mate threats, then
 // pieces the opponent wins by largest gain, then attacked pieces that are safe.
+// Read for every moment each time Today is shown; the facts of a position
+// never change. Primed by the snapshot worker.
+export const dangerMemo = readingMemo<readonly DangerFact[] | undefined>(4_096);
+
 export function dangerFacts(fen: string): readonly DangerFact[] | undefined {
+  return dangerMemo.read(fen, () => readDangerFacts(fen));
+}
+
+function readDangerFacts(fen: string): readonly DangerFact[] | undefined {
   let board: Chess;
   try {
     board = new Chess(fen);

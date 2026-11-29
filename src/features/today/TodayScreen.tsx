@@ -1,10 +1,17 @@
 import { Chess } from "chess.js";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { PositionLoading } from "../../shared/loading/LoadingState";
 import type { WeekDay } from "../../domain/progress/types";
-import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
+import { AskBar, type AskMode } from "../../shared/rook/AskBar";
+import { RookBubble } from "../../shared/rook/RookBubble";
+import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
+import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
-import { Button, Ring } from "../../shared/ui/primitives";
+import { RookCompanionPanel } from "../../shared/rook/RookCompanion";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
+import { RookLauncher } from "../../shared/rook/RookLauncher";
+import { Button, Ring, Sheet } from "../../shared/ui/primitives";
 import { ChessBoard } from "../board/ChessBoard";
 import { pieceSymbols } from "../board/board-pieces";
 import "./today.css";
@@ -22,6 +29,9 @@ export type TodayState =
       readonly origin: "game" | "puzzle";
       // What the player is working towards, such as "One move here wins material."
       readonly prompt: string;
+      // "Calculate it": the player gives the whole line before playing
+      // (owner decision, 29 November 2026).
+      readonly calculate?: boolean;
     }
   | { readonly kind: "warm-up"; readonly fen: string; readonly prompt: string }
   | { readonly kind: "caught-up" };
@@ -108,6 +118,166 @@ function PuzzleStrip({
   );
 }
 
+// Talking to Rook on Today: the player says what they want to work on, and
+// Rook answers and changes the card. The caller routes the words.
+export interface TodayTalk {
+  readonly mode: AskMode;
+  readonly busy: boolean;
+  // Rook's answer, replacing his greeting.
+  readonly line?:
+    | { readonly text: string; readonly understood?: string | undefined }
+    | undefined;
+  // Offline, a model's reading is confirmed before Rook acts.
+  readonly confirm?:
+    | {
+        readonly label: string;
+        readonly onYes: () => void;
+        readonly onNo: () => void;
+      }
+    | undefined;
+  readonly onAsk: (text: string) => void;
+  readonly onClose: () => void;
+}
+
+function PracticeControls({ talk }: { readonly talk: TodayTalk }) {
+  const companion = useRookCompanion();
+  const voice = useRookSpeech((text) => {
+    talk.onAsk(text);
+  });
+  const listening = voice.state.status === "listening";
+  return (
+    <>
+      <div className="today__talk-actor">
+        {!companion && (
+          <RookCharacter
+            mood={listening ? "warm" : talk.busy ? "think" : "idle"}
+          />
+        )}
+        {talk.busy && <RookBubble>I’m checking what I can open…</RookBubble>}
+        {!talk.busy && talk.line && (
+          <RookBubble understood={talk.line.understood}>
+            {talk.line.text}
+          </RookBubble>
+        )}
+      </div>
+      {!talk.busy && talk.confirm && (
+        <div className="today__confirm" role="group" aria-label="Did you mean">
+          <Button onClick={talk.confirm.onYes}>{talk.confirm.label}</Button>
+          <Button variant="ghost" onClick={talk.confirm.onNo}>
+            Something else
+          </Button>
+        </div>
+      )}
+      <AskBar
+        mode={talk.mode}
+        placeholder="Tell Rook what you'd like to work on…"
+        onAsk={talk.onAsk}
+        onMic={() => {
+          if (listening) voice.stop();
+          else void voice.start();
+        }}
+        listening={listening}
+        disabled={talk.busy}
+      />
+      <RookSpeechStatus voice={voice} />
+    </>
+  );
+}
+
+export function TodayRookConversation({ talk }: { readonly talk: TodayTalk }) {
+  return (
+    <RookCompanionPanel
+      floating
+      mood={talk.busy ? "think" : "idle"}
+      prompt={talk.confirm ? `Did you mean: ${talk.confirm.label}?` : undefined}
+      keepMounted={false}
+      onClose={talk.onClose}
+    >
+      <PracticeControls talk={talk} />
+    </RookCompanionPanel>
+  );
+}
+
+function TalkToRook({
+  talk,
+  open,
+  setOpen,
+  inline = false,
+}: {
+  readonly talk: TodayTalk;
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+  readonly inline?: boolean;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const controls = useId();
+  useEffect(() => {
+    if (!open && restoreFocus.current) {
+      restoreFocus.current = false;
+      trigger.current?.focus({ preventScroll: true });
+    }
+  }, [open]);
+  function close() {
+    talk.onClose();
+    restoreFocus.current = true;
+    setOpen(false);
+  }
+  return (
+    <>
+      {inline ? (
+        <button
+          ref={trigger}
+          type="button"
+          className="today__rook-trigger"
+          aria-label="Talk to Rook"
+          aria-expanded={open}
+          aria-controls={controls}
+          aria-hidden={open ? true : undefined}
+          tabIndex={open ? -1 : undefined}
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
+          <RookCharacter mood="happy" size="lg" />
+        </button>
+      ) : (
+        <RookLauncher
+          mascot
+          hideWhileOpen
+          label="Talk to Rook"
+          buttonRef={trigger}
+          storageKey="chesscue-today-rook-position"
+          open={open}
+          controls={controls}
+          onToggle={() => {
+            setOpen(true);
+          }}
+        />
+      )}
+      <Sheet
+        open={open}
+        title="Talk to Rook"
+        tone="calm"
+        className="today__talk-sheet"
+        onClose={close}
+      >
+        <button
+          type="button"
+          className="today__talk-close"
+          aria-label="Close Rook"
+          onClick={close}
+        >
+          <span aria-hidden="true">✕</span>
+        </button>
+        <div id={controls} className="today__talk-controls">
+          {open && <PracticeControls talk={talk} />}
+        </div>
+      </Sheet>
+    </>
+  );
+}
+
 const WEEKDAY = new Intl.DateTimeFormat("en", {
   weekday: "narrow",
   timeZone: "UTC",
@@ -123,6 +293,7 @@ export function TodayScreen({
   onSky,
   puzzles = [],
   onOpenPuzzle,
+  talk,
 }: {
   readonly state: TodayState;
   readonly goal: { readonly done: number; readonly target: number };
@@ -134,7 +305,23 @@ export function TodayScreen({
   // Recommended puzzles under the main action.
   readonly puzzles?: readonly TodayPuzzle[];
   readonly onOpenPuzzle?: (id: string) => void;
+  readonly talk?: TodayTalk | undefined;
 }) {
+  const companion = useRookCompanion();
+  const [talkOpen, setTalkOpen] = useState(false);
+  const talkLauncher =
+    talk &&
+    (companion ? (
+      <TodayRookConversation talk={talk} />
+    ) : (
+      <TalkToRook
+        talk={talk}
+        open={talkOpen}
+        setOpen={setTalkOpen}
+        inline={state.kind === "caught-up"}
+      />
+    ));
+  const conversationOpen = companion?.open ?? talkOpen;
   const strip = onOpenPuzzle ? (
     <PuzzleStrip puzzles={puzzles} onOpen={onOpenPuzzle} />
   ) : null;
@@ -165,12 +352,20 @@ export function TodayScreen({
   );
 
   if (state.kind === "loading")
-    return <PositionLoading>Finding a moment from your games…</PositionLoading>;
+    return (
+      <>
+        {" "}
+        <PositionLoading>Finding a moment from your games…</PositionLoading>
+        {companion && talkLauncher}
+      </>
+    );
 
   if (state.kind === "caught-up")
     return (
-      <div className="today today--caught-up">
-        <RookCharacter mood="happy" size="lg" />
+      <div
+        className={`today today--caught-up${companion ? " today--has-rook" : ""}`}
+      >
+        {talkLauncher ?? <RookCharacter mood="happy" size="lg" />}
         <h1 className="today__title">All caught up ✨</h1>
         <Ring
           done={goal.target}
@@ -192,14 +387,22 @@ export function TodayScreen({
   const warmUp = state.kind === "warm-up";
   const turn = turnOf(state.fen);
   return (
-    <div className="today board-split">
+    <div
+      className={
+        talk ? "today board-split today--has-rook" : "today board-split"
+      }
+    >
       <section
         className="today__card board-split__main"
         aria-labelledby="today-title"
       >
         <header className="today__head">
           <h1 id="today-title" className="today__eyebrow">
-            {warmUp ? "Warm-up position" : "Today's position"}
+            {warmUp
+              ? "Warm-up position"
+              : state.calculate
+                ? "Calculate it"
+                : "Today's position"}
           </h1>
           <span className="today__source">
             {warmUp ? "A classic to start with" : state.sourceLabel}
@@ -216,18 +419,25 @@ export function TodayScreen({
         </footer>
       </section>
       <div className="board-split__aside">
-        <RookSays>
-          <RookCharacter mood="idle" />
-          <RookBubble tone="muted">
-            {warmUp
-              ? "Bring me one of your games and I'll find the moments worth a second look."
-              : state.origin === "puzzle"
-                ? "Same idea as one you missed. Have a go."
-                : state.returning
-                  ? "This one came back. Have another look."
-                  : "This one's from your game. I think you'll like it."}
+        <div className={talk ? "today__rook-note" : "rook-says"}>
+          {!talk && !companion && <RookCharacter mood="idle" />}
+          <RookBubble
+            tone={talk?.line && !conversationOpen ? "default" : "muted"}
+            understood={!conversationOpen ? talk?.line?.understood : undefined}
+          >
+            {talk?.line && !conversationOpen
+              ? talk.line.text
+              : warmUp
+                ? "Bring me one of your games and I'll find the moments worth a second look."
+                : state.calculate
+                  ? "There's a line here. Give me your moves and his replies before you play."
+                  : state.origin === "puzzle"
+                    ? "Same idea as one you missed. Have a go."
+                    : state.returning
+                      ? "This one came back. Have another look."
+                      : "This one's from your game. I think you'll like it."}
           </RookBubble>
-        </RookSays>
+        </div>
         {warmUp ? (
           <>
             <Button wide onClick={onImport}>
@@ -247,10 +457,16 @@ export function TodayScreen({
             </div>
           </>
         ) : (
-          <Button wide onClick={onPlay}>
-            Play it
+          <Button
+            wide
+            className="today__position-action"
+            data-rook-clear
+            onClick={onPlay}
+          >
+            {state.calculate ? "Calculate it" : "Play it"}
           </Button>
         )}
+        {talkLauncher}
         {strip}
         {goalRow}
       </div>

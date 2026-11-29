@@ -22,8 +22,14 @@ export interface QuestionContext {
 
 // Spot the danger: what the player says they see, and the checked facts
 // about the position it may match. The model never sees anything else.
+export interface DangerCoachingContext {
+  readonly goal: string;
+  readonly usedHelp: boolean;
+}
+
 export interface DangerContext {
   readonly text: string;
+  readonly coaching?: DangerCoachingContext | undefined;
   readonly facts: readonly { readonly id: string; readonly text: string }[];
 }
 
@@ -49,8 +55,26 @@ export interface VoiceContext {
   }[];
 }
 
+// "Say your line": one part of the player's words per move, copied as said,
+// tagged with whose move it describes. Code checks the copy and reads every
+// move itself; the model never names a move.
+export const spokenPartKinds = [
+  "speaker-move",
+  "opponent-move",
+  "comment",
+] as const;
+
+export interface SpokenLinePart {
+  readonly text: string;
+  readonly kind: (typeof spokenPartKinds)[number];
+}
+
 // What a danger reading names: one of the supplied fact ids, or none.
 export const NO_DANGER = "none";
+export const DANGER_COACH_REQUESTS = [
+  "request-hint",
+  "request-explanation",
+] as const;
 
 export interface QuestionRouter {
   // The name shown in "… understood", such as "Gemini Flash".
@@ -78,4 +102,10 @@ export interface QuestionRouter {
     context: VoiceContext,
     signal: AbortSignal,
   ): Promise<string | undefined>;
+  // Cuts the words of a spoken line into one part per move. undefined when
+  // the model is unavailable, fails or returns anything else.
+  splitLine?(
+    text: string,
+    signal: AbortSignal,
+  ): Promise<readonly SpokenLinePart[] | undefined>;
 }

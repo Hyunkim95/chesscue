@@ -231,7 +231,6 @@ export function RookDemo() {
     [],
   );
   const [busy, setBusy] = useState(false);
-  const [inputLevel, setInputLevel] = useState(0);
   const {
     speaking,
     readAloud,
@@ -255,7 +254,7 @@ export function RookDemo() {
         else void explore(text);
       }
     },
-    { useMicrophoneTrack: true, onInputLevel: setInputLevel },
+    { useMicrophoneTrack: true },
   );
   useEffect(
     () => () => {
@@ -796,15 +795,6 @@ export function RookDemo() {
                 Show replay
               </button>
             </div>
-            {voice.state.status === "listening" && (
-              <meter
-                className="rook-demo__meter"
-                aria-label="Microphone input level"
-                min={0}
-                max={1}
-                value={inputLevel}
-              />
-            )}
             <RookSpeechStatus voice={voice} />
           </form>
         )}

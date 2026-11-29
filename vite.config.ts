@@ -36,7 +36,24 @@ function chromeManifest(mode: string) {
     : manifest;
 }
 
+// The judges' side-panel build carries one registered App Check debug token
+// (owner decision, 28 November 2026). It is read without the VITE_ prefix and
+// defined only for extension builds, so the web bundle never contains it.
+function judgesAppCheckToken(mode: string): string | null {
+  if (mode !== "extension") return null;
+  const token = loadEnv(
+    mode,
+    process.cwd(),
+    "",
+  ).CHESSCUE_JUDGES_APP_CHECK_TOKEN?.trim();
+  if (token === undefined || token === "") return null;
+  return token;
+}
+
 export default defineConfig(({ mode }) => ({
+  define: {
+    __JUDGES_APP_CHECK_TOKEN__: JSON.stringify(judgesAppCheckToken(mode)),
+  },
   build:
     mode === "extension"
       ? {
@@ -109,7 +126,7 @@ export default defineConfig(({ mode }) => ({
             navigateFallback: "/index.html",
             navigateFallbackDenylist: [/^\/__\/auth\//],
             globPatterns: [
-              "**/*.{html,js,css,svg,webp,webmanifest,wasm,woff2,txt,md}",
+              "**/*.{html,js,css,svg,ogg,webp,webmanifest,wasm,woff2,txt,md}",
               "models/*.{bin,json}",
             ],
             // The board model's int8 weights are 3.3 MB.

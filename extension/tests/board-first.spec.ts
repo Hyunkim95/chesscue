@@ -35,6 +35,9 @@ for (const width of [320, 420]) {
       ).toBeVisible({ timeout: 20_000 });
       const nav = page.getByRole("navigation", { name: "Primary navigation" });
       await expect(nav).toBeVisible();
+      await expect(
+        nav.getByRole("button", { name: /^Today/ }).locator("img"),
+      ).toHaveAttribute("src", /rook-avatar/);
       await noSideScroll(page);
 
       await page.getByRole("button", { name: "Try the warm-up" }).click();
@@ -57,6 +60,7 @@ for (const width of [320, 420]) {
       await expect(
         page.getByRole("textbox", { name: "Ask Rook" }),
       ).toBeVisible();
+      await page.getByRole("button", { name: "Close Rook" }).click();
       // The answer waits for the player to step through it.
       const stepper = page.getByRole("group", {
         name: "Step through the line",

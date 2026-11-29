@@ -1,5 +1,6 @@
 import {
   useDeferredValue,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,10 +15,12 @@ import type {
 } from "../../domain/progress";
 import type { SkyGameReview } from "../../domain/progress/sky-game-review";
 import { Button } from "../../shared/ui/primitives";
+import { playSound } from "../../shared/ui/sound-effects";
 import { useMediaQuery } from "../../shared/ui/use-media-query";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import { constellationFor } from "./constellations";
-import { StarMark } from "./StarMark";
+import { StarMark, StarRays } from "./StarMark";
 import { isLit, starLabels } from "./star-state";
 import { StarSheet } from "./StarSheet";
 import "./sky.css";
@@ -39,6 +42,7 @@ export interface SkyScreenProps {
   readonly onLook: (source: MomentAttemptRecord["source"]) => void;
   readonly gameReview?: SkyGameReview | undefined;
   readonly followUp?: MomentAttemptRecord["source"] | undefined;
+  readonly soundHistoryKey?: string | undefined;
 }
 
 const chartWidth = 288;
@@ -91,7 +95,9 @@ export function SkyScreen({
   onLook,
   gameReview,
   followUp,
+  soundHistoryKey,
 }: SkyScreenProps) {
+  const companion = useRookCompanion();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const deferredId = useDeferredValue(selectedId);
   const moments = useMemo(
@@ -138,6 +144,40 @@ export function SkyScreen({
   const empty = units.every(
     ({ unitId }) => (stars.get(unitId) ?? "not-seen") === "not-seen",
   );
+
+  useEffect(() => {
+    if (!soundHistoryKey) return;
+    const shining = stages.flatMap(({ units }) =>
+      units.flatMap(({ unitId }) =>
+        stars.get(unitId) === "shining" ? [`star:${unitId}`] : [],
+      ),
+    );
+    const completed = stages.flatMap(({ stageId, units }) =>
+      units.length > 0 && units.every(({ unitId }) => isLit(stars.get(unitId)))
+        ? [`stage:${stageId}`]
+        : [],
+    );
+    try {
+      const raw: unknown = JSON.parse(
+        localStorage.getItem(soundHistoryKey) ?? "[]",
+      );
+      const seen = new Set(
+        Array.isArray(raw)
+          ? raw.filter((item): item is string => typeof item === "string")
+          : [],
+      );
+      const newStage = completed.some((milestone) => !seen.has(milestone));
+      const newStar = shining.some((milestone) => !seen.has(milestone));
+      if (!newStage && !newStar) return;
+      localStorage.setItem(
+        soundHistoryKey,
+        JSON.stringify([...new Set([...seen, ...completed, ...shining])]),
+      );
+      playSound(newStage ? "constellationComplete" : "starShines");
+    } catch {
+      // Play a milestone only when we can remember it across visits.
+    }
+  }, [soundHistoryKey, stages, stars]);
 
   useLayoutEffect(() => {
     const chart = chartRef.current;
@@ -230,7 +270,7 @@ export function SkyScreen({
         >
           {empty && (
             <div className="sky-empty">
-              <RookCharacter mood="idle" />
+              {!companion && <RookCharacter mood="idle" />}
               <p>Spot your first idea and the first star appears here.</p>
             </div>
           )}
@@ -281,18 +321,36 @@ export function SkyScreen({
                       const lit =
                         isLit(stars.get(unitA.unitId)) &&
                         isLit(stars.get(unitB.unitId));
+                      const startsAtNewest = unitA.unitId === newestStar;
+                      const lightsNewest =
+                        lit && (startsAtNewest || unitB.unitId === newestStar);
+                      const [from, to] = startsAtNewest ? [b, a] : [a, b];
                       return (
-                        <line
+                        <g
                           key={`${String(start)}-${String(end)}`}
-                          className={
-                            lit ? "sky-edge sky-edge--lit" : "sky-edge"
-                          }
-                          x1={a[0]}
-                          y1={a[1]}
-                          x2={b[0]}
-                          y2={b[1]}
                           aria-hidden="true"
-                        />
+                        >
+                          <line
+                            className={
+                              lit ? "sky-edge sky-edge--lit" : "sky-edge"
+                            }
+                            x1={a[0]}
+                            y1={a[1]}
+                            x2={b[0]}
+                            y2={b[1]}
+                          />
+                          {lightsNewest && (
+                            <line
+                              key={newestStar}
+                              className="sky-edge-spark"
+                              pathLength={1}
+                              x1={from[0]}
+                              y1={from[1]}
+                              x2={to[0]}
+                              y2={to[1]}
+                            />
+                          )}
+                        </g>
                       );
                     })}
                     {units.map(({ unitId, title: unitTitle }, index) => {
@@ -310,6 +368,12 @@ export function SkyScreen({
                           key={unitId}
                           transform={`translate(${String(x)} ${String(y)})`}
                         >
+                          {newest && isLit(state) && <StarRays state={state} />}
+                          <circle
+                            className="sky-star__focus-ring"
+                            r="12"
+                            aria-hidden="true"
+                          />
                           <StarMark state={state} />
                           <foreignObject x={-42} y={-22} width={84} height={66}>
                             <Button

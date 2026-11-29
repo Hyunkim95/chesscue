@@ -1,8 +1,9 @@
-import crown from "../../assets/brand/rank-crown.webp";
-import jadeKnight from "../../assets/brand/rank-jade.webp";
+import crown from "../../assets/brand/rank-crown.svg";
+import jadeKnight from "../../assets/brand/rank-jade.svg";
 import type { IdeaCard, dayRecap } from "../../domain/progress";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import { Button, StatRow, StatTile } from "../../shared/ui/primitives";
 import "./recap.css";
 
@@ -29,6 +30,7 @@ export function RecapScreen({
   onNextMoment,
   onSeeSky,
 }: RecapScreenProps) {
+  const companion = useRookCompanion();
   const newIdeas = new Set(recap.newIdeas);
   const collected = [
     ...ideas.filter(({ unitId }) => newIdeas.has(unitId)),
@@ -43,7 +45,7 @@ export function RecapScreen({
     <section className="recap-screen">
       <h1>From your games today</h1>
       <RookSays>
-        <RookCharacter mood="happy" size="lg" />
+        {!companion && <RookCharacter mood="happy" size="lg" />}
         <RookBubble>{rookLine}</RookBubble>
       </RookSays>
 

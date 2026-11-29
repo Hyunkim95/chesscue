@@ -1,6 +1,7 @@
+import { Chess } from "chess.js";
 import { expect, test } from "vitest";
 
-import { forcingScan, scanHint } from "./forcing-moves";
+import { directCaptureReply, forcingScan, scanHint } from "./forcing-moves";
 
 // Lichess puzzle 0Uxzm: Nxg5+ forks the king and queen.
 const FORK = "2r5/5k2/4q3/1rBp2p1/p2P1p2/PpR1PNPp/1P2KP1P/2R5 w - - 0 35";
@@ -63,4 +64,19 @@ test("draws one arrow per listed move, coloured by its first kind", () => {
 
 test("rejects an invalid position", () => {
   expect(forcingScan("not a fen")).toBeUndefined();
+});
+
+test("finds the knight defence when the queen capture loses to a recapture", () => {
+  const position = "r7/1p2q1pk/p5p1/8/P1Q1n2P/4PN2/6P1/5RK1 w - - 1 31";
+  const tried = new Chess(position).move("Ng5+");
+  expect(directCaptureReply(tried)?.lan).toBe("e4g5");
+
+  const noKnight = new Chess(position);
+  noKnight.remove("e4");
+  expect(directCaptureReply(noKnight.move("Ng5+"))).toBeUndefined();
+});
+
+test("finds a capture against an ordinary move by Black", () => {
+  const tried = new Chess("6k1/8/8/2P2n2/8/8/8/7K b - - 0 1").move("Nd6");
+  expect(directCaptureReply(tried)?.san).toBe("cxd6");
 });

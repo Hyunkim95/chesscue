@@ -1,0 +1,88 @@
+/* Blindfold play: the board's place is kept by a cloth of the same size, so
+   peeking and the final reveal do not move anything else. */
+.blindfold {
+  display: grid;
+  gap: 12px;
+  width: min(100%, var(--play-board-limit, 100%));
+  justify-items: stretch;
+}
+
+.blindfold__cloth {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  aspect-ratio: 1;
+  width: 100%;
+  border-radius: var(--ui-radius-card, 16px);
+  color: var(--ui-color-muted);
+  background:
+    repeating-linear-gradient(
+      45deg,
+      transparent 0 14px,
+      color-mix(in srgb, var(--ui-color-line) 45%, transparent) 14px 15px
+    ),
+    var(--ui-color-surface);
+  box-shadow: inset 0 0 0 1px var(--ui-color-line);
+}
+
+.blindfold__cloth > span {
+  font-size: 3rem;
+  line-height: 1;
+  color: var(--ui-color-jade, currentColor);
+}
+
+.blindfold__cloth p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.blindfold__cloth .blindfold__last {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.blindfold__cloth .blindfold__last strong {
+  color: var(--ui-color-ink);
+}
+
+.blindfold__choices,
+.blindfold__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.blindfold__say {
+  display: flex;
+  gap: 8px;
+}
+
+.blindfold__input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--ui-space-target, 44px);
+  padding: 0 12px;
+  font: inherit;
+  color: inherit;
+  background: var(--ui-color-deep);
+  border: 1px solid var(--ui-color-line);
+  border-radius: var(--ui-radius-control, 10px);
+}
+
+.blindfold__input:focus-visible {
+  outline: 3px solid var(--ui-color-gold, currentColor);
+  outline-offset: 2px;
+}
+
+.blindfold__count {
+  margin-inline-start: auto;
+  color: var(--ui-color-muted);
+  font-size: 0.85rem;
+}
+
+.blindfold__summary {
+  margin: 0;
+  color: var(--ui-color-muted);
+}

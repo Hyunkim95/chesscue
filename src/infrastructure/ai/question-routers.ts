@@ -1,13 +1,7 @@
-import {
-  getAI,
-  getGenerativeModel,
-  GoogleAIBackend,
-  InferenceMode,
-  InferenceSource,
-} from "firebase/ai";
 import { z } from "zod";
 
 import {
+  DANGER_COACH_REQUESTS,
   NO_DANGER,
   questionIntents,
   type DangerContext,
@@ -15,9 +9,10 @@ import {
   type QuestionContext,
   type QuestionIntent,
   type QuestionRouter,
+  type SpokenLinePart,
+  spokenPartKinds,
 } from "../../application/route-question/question-router";
-import { initializeFirebaseClient } from "../firebase/firebase-client";
-import { hasPlayerGemini, playerGemini } from "./player-gemini";
+import { cloudGemini, hasCloudGemini } from "./cloud-gemini";
 
 // The routing prompt from research_notes/rook-intent-spike: Gemini 3.8 Flash
 // routed 30/30 and 11/12 threat questions; Gemini Nano 28/30 and 9/12. The
@@ -28,7 +23,7 @@ const SYSTEM = [
   "why = asks the reason a specific move is good or bad;",
   "what-if = proposes trying a move to see what happens;",
   "show = wants the coach to show the better move or line;",
-  "hint = wants a hint;",
+  "hint = directly requests a hint, clue, or a scan of checks, captures or threats;",
   "threats = asks what the opponent threatens, could capture or is attacking, or whether their own pieces or king are in danger;",
   "reflect = explains what they were thinking or planning;",
   "other = anything else.",
@@ -36,6 +31,20 @@ const SYSTEM = [
 
 // Spot the danger: the model picks the checked fact the learner's words
 // describe, from a closed list, so a partial answer can get a nudge.
+const EXERCISE_COACH_SYSTEM = [
+  "You interpret a learner's turn in a Spot the Danger exercise.",
+  "They can propose an answer, ask for a hint, or ask to be shown the threat.",
+  "For 'Give me a clue' or similar requests for a nudge, return request-hint.",
+  "For 'Just tell me what is threatened' or 'Show the answer and why', return request-explanation. A direct request to explain the danger is an explanation request.",
+  "When they propose a specific danger, treat it as an answer even when they phrase it as a question.",
+  "You get their words and a list of checked facts about the position, each with an id.",
+  "When the player offers a guess, return the id of the matching fact, or none if their guess matches no fact.",
+  "Naming a piece, its square or what attacks it is enough to match that piece's fact.",
+  "Never choose a fact the learner did not describe.",
+].join(" ");
+
+// Nano only matches an answer against checked facts. Explicit teaching
+// requests take a separate route so they don't dilute this language task.
 const DANGER_SYSTEM = [
   "A chess learner says what they think is in danger on their own side of the board.",
   "You get their words and a list of checked facts about the position, each with an id.",
@@ -59,6 +68,69 @@ const VOICE_SYSTEM = [
   "Choose clarify-move when the player wants to play a move but hasn't identified a unique legal move, if that choice is available.",
   "Return none for anything that doesn't clearly match one available action.",
 ].join(" ");
+
+// "Say your line" (research_notes/say-your-line): Nano cut unpunctuated
+// speech into moves well enough that, with code reading each part on the
+// board and up to five tries, 14 of 20 lines read exactly and none wrongly.
+// The words are copied, never rewritten; code checks the copy.
+const LINE_SYSTEM = [
+  "A chess player describes a line out loud. The text may have no punctuation.",
+  "Split it into parts, one part per move, in order, copying the player's words exactly. Do not change, add or drop words.",
+  "Keep words that describe a move in that move's part, such as 'with check' or 'attacking the queen'.",
+  "Tag each part: speaker-move (the player's own move), opponent-move (the reply they expect from the other side, often 'he ...'), or comment (words that are not a move, such as 'I fork' or 'threatening mate').",
+  'Example input: bishop takes h7 check king takes knight g5 check he goes back to g8 then queen h5. Example output: {"parts":[{"text":"bishop takes h7 check","kind":"speaker-move"},{"text":"king takes","kind":"opponent-move"},{"text":"knight g5 check","kind":"speaker-move"},{"text":"he goes back to g8","kind":"opponent-move"},{"text":"then queen h5","kind":"speaker-move"}]}',
+].join(" ");
+
+// Bounded so a runaway answer stops early: a spoken line is a few moves.
+const MAX_LINE_PARTS = 12;
+const MAX_PART_LENGTH = 80;
+const lineConstraint = {
+  type: "object",
+  properties: {
+    parts: {
+      type: "array",
+      maxItems: MAX_LINE_PARTS,
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string", maxLength: MAX_PART_LENGTH },
+          kind: { type: "string", enum: [...spokenPartKinds] },
+        },
+        required: ["text", "kind"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["parts"],
+  additionalProperties: false,
+} as const;
+
+const lineSchema = z
+  .object({
+    parts: z
+      .array(
+        z
+          .object({
+            text: z.string().min(1).max(MAX_PART_LENGTH),
+            kind: z.enum(spokenPartKinds),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_LINE_PARTS),
+  })
+  .strict();
+
+export function parseLineSplit(
+  text: string,
+): readonly SpokenLinePart[] | undefined {
+  try {
+    const checked = lineSchema.safeParse(JSON.parse(text));
+    return checked.success ? checked.data.parts : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const responseSchema = z.object({ intent: z.enum(questionIntents) }).strict();
 const responseConstraint = {
@@ -88,8 +160,9 @@ function parse(text: string): QuestionIntent | undefined {
 export function parseDangerReading(
   text: string,
   ids: readonly string[],
+  coaching = false,
 ): string | undefined {
-  const allowed: [string, ...string[]] = [NO_DANGER, ...ids];
+  const allowed = dangerReadingIds(ids, coaching);
   try {
     const checked = z
       .object({ fact: z.enum(allowed) })
@@ -127,81 +200,71 @@ function hintConstraint(ids: readonly string[]) {
   } as const;
 }
 
-function dangerConstraint(ids: readonly string[]) {
+function dangerReadingIds(ids: readonly string[], coaching: boolean) {
+  return [
+    NO_DANGER,
+    ...ids,
+    ...(coaching ? DANGER_COACH_REQUESTS : []),
+  ] as const;
+}
+
+function dangerConstraint(ids: readonly string[], coaching: boolean) {
   return {
     type: "object",
-    properties: { fact: { type: "string", enum: [NO_DANGER, ...ids] } },
+    properties: {
+      fact: { type: "string", enum: dangerReadingIds(ids, coaching) },
+    },
     required: ["fact"],
     additionalProperties: false,
   } as const;
 }
 
 // Sends one prompt and returns the model's JSON text, or undefined.
+interface Answer {
+  readonly text: string;
+  readonly source: "on-device" | "cloud";
+}
 type Generate = (
   system: string,
   constraint: Readonly<Record<string, unknown>>,
   input: string,
   signal: AbortSignal,
-) => Promise<string | undefined>;
+) => Promise<Answer | undefined>;
 
-// Gemini Nano through Firebase's on-device route. undefined where the browser
-// has no Prompt API.
-function nanoGenerate(): Generate | undefined {
-  if (typeof window === "undefined" || window.LanguageModel === undefined)
-    return undefined;
-  const firebase = initializeFirebaseClient({
-    enableAppCheck: true,
-    appCheckDebug:
-      import.meta.env.DEV &&
-      import.meta.env.VITE_FIREBASE_APP_CHECK_DEBUG === "true",
-  });
-  if (firebase.status !== "ready") return undefined;
-  const ai = getAI(firebase.services.app, { backend: new GoogleAIBackend() });
+function generate(
+  model: string,
+  where: "prefer-on-device" | "only-in-cloud",
+): Generate | undefined {
+  if (!hasCloudGemini()) return undefined;
   return async (system, constraint, input, signal) => {
-    const model = getGenerativeModel(
-      ai,
-      {
-        mode: InferenceMode.ONLY_ON_DEVICE,
-        onDeviceParams: {
-          createOptions: {
-            expectedInputs: [{ type: "text", languages: ["en"] }],
-            expectedOutputs: [{ type: "text", languages: ["en"] }],
-            initialPrompts: [
-              { role: "system", content: [{ type: "text", value: system }] },
-            ],
-          },
-          promptOptions: { responseConstraint: constraint },
-        },
-      },
-      { timeout: TIMEOUT_MS },
-    );
-    const result = await model.generateContent(input, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
-    });
-    return result.response.inferenceSource === InferenceSource.ON_DEVICE
-      ? result.response.text()
+    const reply = await cloudGemini({
+      model,
+      system,
+      schema: constraint,
+      where,
+      ...(where === "only-in-cloud" && { thinkingLevel: "LOW" as const }),
+      timeoutMs: TIMEOUT_MS,
+    })?.request(input, signal);
+    return reply?.status === "ok"
+      ? { text: reply.text, source: reply.source }
       : undefined;
   };
 }
 
-// Gemini Flash on the player's own key. undefined without one.
-function flashGenerate(): Generate | undefined {
-  if (!hasPlayerGemini()) return undefined;
-  return (system, constraint, input, signal) =>
-    playerGemini({
-      model: FLASH_ROUTER_MODEL,
-      system,
-      schema: constraint,
-      thinkingLevel: "LOW",
-      timeoutMs: TIMEOUT_MS,
-    })?.generate(input, signal) ?? Promise.resolve(undefined);
-}
+// Firebase AI Logic hybrid: Gemini Nano on the device where Chrome has it,
+// the same request in the cloud elsewhere. Reading words is short and
+// checked by code, so either side may answer.
+const hybridGenerate = () => generate(FLASH_ROUTER_MODEL, "prefer-on-device");
+// The stronger cloud model, asked when the first reading had no answer.
+const flashGenerate = () => generate(FLASH_ROUTER_MODEL, "only-in-cloud");
 
 function router(
-  model: QuestionRouter["model"],
   generate: Generate | undefined,
+  reviewExercise = false,
 ): QuestionRouter | undefined {
   if (!generate) return undefined;
+  // Which model read the last request, for "… understood" labels.
+  let lastSource: Answer["source"] = "on-device";
   // Any failure reads as no answer, so Rook falls back to code.
   const ask = async (
     system: string,
@@ -210,13 +273,17 @@ function router(
     signal: AbortSignal,
   ) => {
     try {
-      return await generate(system, constraint, input, signal);
+      const answer = await generate(system, constraint, input, signal);
+      if (answer) lastSource = answer.source;
+      return answer?.text;
     } catch {
       return undefined;
     }
   };
   return {
-    model,
+    get model() {
+      return lastSource === "on-device" ? "Gemini Nano" : "Gemini Flash";
+    },
     async route(context, signal) {
       const text = await ask(
         SYSTEM,
@@ -228,15 +295,21 @@ function router(
     },
     // The fact ids change with the position, so each reading gets a model
     // constrained to that position's ids.
-    async readDanger({ text, facts }: DangerContext, signal) {
+    async readDanger({ text, facts, coaching }: DangerContext, signal) {
       const ids = facts.map(({ id }) => id);
       const answer = await ask(
-        DANGER_SYSTEM,
-        dangerConstraint(ids),
-        JSON.stringify({ message: text, facts }),
+        reviewExercise ? EXERCISE_COACH_SYSTEM : DANGER_SYSTEM,
+        dangerConstraint(ids, reviewExercise),
+        JSON.stringify({
+          message: text,
+          facts,
+          ...(reviewExercise && { coaching }),
+        }),
         signal,
       );
-      return answer === undefined ? undefined : parseDangerReading(answer, ids);
+      return answer === undefined
+        ? undefined
+        : parseDangerReading(answer, ids, reviewExercise);
     },
     async pickHint({ text, options }: HintContext, signal) {
       const ids = options.map(({ id }) => id);
@@ -248,6 +321,10 @@ function router(
         signal,
       );
       return answer === undefined ? undefined : parseHintPick(answer, ids);
+    },
+    async splitLine(text, signal) {
+      const answer = await ask(LINE_SYSTEM, lineConstraint, text, signal);
+      return answer === undefined ? undefined : parseLineSplit(answer);
     },
     async routeVoice(context, signal) {
       const ids = [
@@ -280,8 +357,7 @@ function router(
   };
 }
 
-// Flash runs on the player's own key, so this is undefined without one.
-export const createFlashQuestionRouter = () =>
-  router("Gemini Flash", flashGenerate());
-export const createNanoQuestionRouter = () =>
-  router("Gemini Nano", nanoGenerate());
+// The stronger cloud model through Firebase AI Logic.
+export const createFlashQuestionRouter = () => router(flashGenerate(), true);
+// Firebase AI Logic hybrid: Nano where Chrome has it, the cloud elsewhere.
+export const createNanoQuestionRouter = () => router(hybridGenerate());

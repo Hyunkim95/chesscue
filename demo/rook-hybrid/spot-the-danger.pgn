@@ -1,0 +1,8 @@
+[Event "Rook Spot the Danger rehearsal"]
+[White "Demo White"]
+[Black "Demo Black"]
+[SetUp "1"]
+[FEN "2kr3r/1pp2pp1/p1nbqn2/3p3p/3p4/1P2PNP1/PBP2PBP/R2QK2R w KQ - 0 13"]
+[Result "1-0"]
+
+13. Nxd4 Be5 14. Nxc6 Bxb2 15. Nxd8 Bxa1 16. Qxa1 Rxd8 1-0

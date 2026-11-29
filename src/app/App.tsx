@@ -1,5 +1,10 @@
 import { IMPORT_USERNAMES_KEY } from "../infrastructure/persistence/import-usernames";
 import { GameModeChoices } from "../features/play/GameModeChoices";
+import {
+  readSpokenMove,
+  type SpokenMoveReading,
+} from "../application/blindfold/read-spoken-move";
+import type { QuestionRouter } from "../application/route-question/question-router";
 import { TrainingAnalysisStatus } from "../features/progression/PlayingSnapshot";
 import type { Skill } from "../features/progression/SkillTree";
 import { usesExtensionGoogleSignIn } from "../infrastructure/firebase/extension-google";
@@ -52,6 +57,7 @@ import {
 } from "../domain/curriculum/recommend-unit";
 import { usePlayingSnapshot } from "./use-playing-snapshot";
 import { queueImportAnalysis, useImportAnalysis } from "./use-import-analysis";
+import { useHistoryBackfill } from "./use-history-backfill";
 import { BoardFirstScreens } from "./board-first/BoardFirstScreens";
 import { gameMomentId } from "./board-first/moment-specs";
 import { useGameReport } from "./use-game-report";
@@ -73,6 +79,9 @@ import type { MomentAttemptRecord } from "../domain/progress/types";
 import { AppShell } from "../shared/navigation/AppShell";
 import { Avatar, Pill, StreakChip, XpChip } from "../shared/ui/primitives";
 import { TabBar, type TabId } from "../shared/navigation/TabBar";
+import { RookCompanion } from "../shared/rook/RookCompanion";
+import { RookGuide } from "./RookGuide";
+import { playSound } from "../shared/ui/sound-effects";
 import { checkFen } from "../domain/next-move/next-move";
 import {
   boardFirst,
@@ -367,6 +376,8 @@ const PLAY_MODE_KEY = "chesscue-active-play-mode";
 interface PlayEntry {
   readonly mode: TutorGameMode;
   readonly gameId?: GameId;
+  // An unrated game played with the board covered.
+  readonly blindfold?: boolean;
 }
 
 function restorePlayEntry(history: PlayerHistory): PlayEntry | null {
@@ -448,6 +459,24 @@ const readBoardPosition: AssessPosition = async (fen, signal) => {
     assessmentEngine.dispose();
   }
 };
+// Blindfold moves: code reads plain moves, and words code cannot read go to
+// Firebase AI Logic's hybrid reader (Gemini Nano on the device, the cloud
+// elsewhere). Loaded on demand, so cloud code stays off the first screen.
+let blindfoldReader: Promise<QuestionRouter | undefined> | undefined;
+async function readBlindfoldMove(
+  text: string,
+  fen: string,
+  signal: AbortSignal,
+): Promise<SpokenMoveReading> {
+  blindfoldReader ??= import("../infrastructure/ai/question-routers")
+    .then(({ createNanoQuestionRouter }) => createNanoQuestionRouter())
+    .catch(() => {
+      blindfoldReader = undefined;
+      return undefined;
+    });
+  return readSpokenMove({ text, fen, reader: await blindfoldReader, signal });
+}
+
 const firebaseConfiguration = loadFirebaseClientConfig();
 const runningAnalyses = new Map<
   string,
@@ -831,7 +860,10 @@ export function App() {
         race: "#races",
       };
       const target = path ?? paths[next] ?? "";
-      if (location.hash !== target) enterPage(target, history.name);
+      if (location.hash !== target) {
+        if (next === "sky") playSound("skyArrival");
+        enterPage(target, history.name);
+      }
       if (socialNeedsAccount(next)) setRequested(true);
       setSocialHash(target);
       setView(next);
@@ -854,24 +886,46 @@ export function App() {
       </main>
     );
   }
+  const playerApp = (
+    <PlayerApp
+      key={history.name + String(entryRevision)}
+      history={history}
+      socialHash={socialHash}
+      user={user}
+      session={session}
+      accountError={accountError}
+      view={view}
+      setView={navigate}
+      setBoardBackSlot={setBoardBackSlot}
+      openAccount={() => {
+        setRequested(true);
+        navigate("account");
+      }}
+    />
+  );
   return (
     <HistoryOwner.Provider value={history.name}>
       <BoardBackSlot.Provider value={boardBackSlot}>
-        <PlayerApp
-          key={history.name + String(entryRevision)}
-          history={history}
-          socialHash={socialHash}
-          user={user}
-          session={session}
-          accountError={accountError}
-          view={view}
-          setView={navigate}
-          setBoardBackSlot={setBoardBackSlot}
-          openAccount={() => {
-            setRequested(true);
-            navigate("account");
-          }}
-        />
+        {boardFirst ? (
+          <RookCompanion
+            scene={`${history.name}:${view}:${socialHash}`}
+            needsCoach={view === "play"}
+            avoidPrimaryAction={view === "today"}
+            fallback={
+              view === "moment" || view === "practice" ? (
+                <LoadingText>Opening your position…</LoadingText>
+              ) : view === "review" ? (
+                <p>Pause the replay to ask about the position.</p>
+              ) : (
+                <RookGuide navigate={navigate} />
+              )
+            }
+          >
+            {playerApp}
+          </RookCompanion>
+        ) : (
+          playerApp
+        )}
       </BoardBackSlot.Provider>
     </HistoryOwner.Provider>
   );
@@ -1002,6 +1056,11 @@ function PlayerApp({
       view !== "training",
     snapshotRevision,
     loadGameAnalysis,
+  );
+  const historyProgress = useHistoryBackfill(
+    history,
+    (games, site, analyze) => importRecentGames(games, site, { analyze }),
+    refreshAfterImport,
   );
   const momentCounts = useMomentCounts(
     history,
@@ -1256,6 +1315,12 @@ function PlayerApp({
     requests: readonly ImportGamesRequest[],
     singleGame: boolean,
     sharing: "private" | "shared",
+    // A history download picks which games Stockfish checks now and refreshes
+    // the app itself, so each page does not reload every screen.
+    options: {
+      readonly analyze?: (requestIndex: number) => boolean;
+      readonly quiet?: boolean;
+    } = {},
   ): Promise<readonly ImportGamesResponse[]> {
     return navigator.locks.request(
       "chesscue-import-" + history.name,
@@ -1271,9 +1336,10 @@ function PlayerApp({
           ),
         );
         const imported: GameRecord[] = [];
+        const toAnalyze: GameRecord[] = [];
         const responses: ImportGamesResponse[] = [];
         try {
-          for (const request of requests) {
+          for (const [requestIndex, request] of requests.entries()) {
             const result = importGames({
               ...request,
               existingFingerprints: new Set(gamesByFingerprint.keys()),
@@ -1303,6 +1369,8 @@ function PlayerApp({
               const saved = await repository.put(record);
               if (!saved.ok) throw new Error(saved.error.message);
               imported.push(record);
+              if (options.analyze?.(requestIndex) ?? true)
+                toAnalyze.push(record);
               if (record.fingerprint !== null)
                 gamesByFingerprint.set(record.fingerprint, record);
             }
@@ -1310,15 +1378,17 @@ function PlayerApp({
           }
           return responses;
         } finally {
-          if (imported.length > 0) {
-            queueImportAnalysis(history, imported);
-            setSnapshotRevision((n) => n + 1);
-            window.dispatchEvent(new Event("chesscue-history"));
-            void refreshAdaptiveProfile();
-          }
+          if (toAnalyze.length > 0) queueImportAnalysis(history, toAnalyze);
+          if (imported.length > 0 && !options.quiet) refreshAfterImport();
         }
       },
     );
+  }
+
+  function refreshAfterImport() {
+    setSnapshotRevision((n) => n + 1);
+    window.dispatchEvent(new Event("chesscue-history"));
+    void refreshAdaptiveProfile();
   }
 
   async function handleImport(
@@ -1334,6 +1404,7 @@ function PlayerApp({
   async function importRecentGames(
     games: readonly RecentGame[],
     site: GameSite,
+    history?: { readonly analyze: (index: number) => boolean },
   ) {
     if (games.length === 0) return 0;
     const responses = await importRequests(
@@ -1346,6 +1417,7 @@ function PlayerApp({
       ),
       true,
       "private",
+      history ? { analyze: history.analyze, quiet: true } : {},
     );
     return responses.reduce(
       (count, { acceptedCount }) => count + acceptedCount,
@@ -1570,8 +1642,17 @@ function PlayerApp({
     ],
   );
 
-  function openGame(mode: TutorGameMode) {
-    const entry = playEntry?.mode === mode ? playEntry : { mode };
+  // A finished blindfold game waits for "See the game", so the player first
+  // sees the revealed board and what read each move.
+  const [blindfoldDone, setBlindfoldDone] = useState<GameRecord | null>(null);
+
+  function openGame(mode: TutorGameMode, blindfold = false) {
+    const kept = playEntry?.mode === mode ? playEntry : { mode };
+    const entry: PlayEntry = {
+      mode: kept.mode,
+      ...(kept.gameId !== undefined && { gameId: kept.gameId }),
+      ...(blindfold && { blindfold: true }),
+    };
     rememberPlayEntry(entry);
     setPlayEntry(entry);
     setView("play");
@@ -2034,6 +2115,36 @@ function PlayerApp({
                 : watchReport
             }
             resume={watchResume.get(reviewRoute)}
+            interpretQuestion={async (context, signal) => {
+              const { interpretReviewQuestion } =
+                await import("../infrastructure/ai/review-question-gemini");
+              return interpretReviewQuestion(context, signal);
+            }}
+            selectComparisonTeaching={async (question, options, signal) => {
+              const { selectComparisonTeaching } =
+                await import("../infrastructure/ai/review-question-gemini");
+              return selectComparisonTeaching(question, options, signal);
+            }}
+            compareMoves={async (move, alternativeUci, signal) => {
+              const { compareReviewMoves } =
+                await import("../application/analyze-game/compare-review-moves");
+              const engine = new StockfishAnalysisEngine();
+              try {
+                return await compareReviewMoves(
+                  engine,
+                  move,
+                  alternativeUci,
+                  signal,
+                  reviewRecord.playerColor === "white"
+                    ? "w"
+                    : reviewRecord.playerColor === "black"
+                      ? "b"
+                      : undefined,
+                );
+              } finally {
+                engine.dispose();
+              }
+            }}
             onTry={(ply) => {
               watchResume.set(reviewRoute, { kind: "marker", ply });
               setView("review", `${reviewRoute}/moment/${String(ply)}`);
@@ -2084,6 +2195,7 @@ function PlayerApp({
   const reviewHome = (view === "review-home" || usernameGames) && (
     <SidePanelReview
       boardFirst={boardFirst}
+      historyProgress={historyProgress}
       usernameImport={
         boardFirst || usernameGames
           ? renderUsernameImport(recentImportSite ?? undefined)
@@ -2281,6 +2393,76 @@ function PlayerApp({
     );
   }
 
+  const playScreen =
+    view === "play" ? (
+      <PlayGameScreen
+        compact={extensionPanel}
+        focusLayout={boardFirst}
+        noteScope={history.name}
+        mode={playMode}
+        blindfold={
+          playEntry?.blindfold
+            ? {
+                read: readBlindfoldMove,
+                onSeeGame: blindfoldDone
+                  ? () => {
+                      const game = blindfoldDone;
+                      setBlindfoldDone(null);
+                      void handleCompletedTutorGame(game);
+                    }
+                  : undefined,
+              }
+            : undefined
+        }
+        readyToStart={profileReady}
+        placementCount={placementCount(ratings.at(-1))}
+        resumeGameId={playEntry?.gameId}
+        engine={engine}
+        assessPosition={readBoardPosition}
+        analyzeCoachMove={loadReviewReply}
+        analyzeCoachObservation={loadCoachObservation}
+        repository={repository}
+        createGameId={newGameId}
+        createPositionId={newPositionId}
+        targetElo={targetElo}
+        focusTheme={profile.nextGame.focus}
+        focusTitle={titleCase(profile.nextGame.focus)}
+        focus={focus}
+        onGameCompleted={
+          playEntry?.blindfold
+            ? (game) => {
+                setBlindfoldDone(game);
+                return Promise.resolve();
+              }
+            : handleCompletedTutorGame
+        }
+        onChangeMode={() => {
+          setView("play-mode");
+        }}
+        onCoachJoined={(gameId) => {
+          const entry = { mode: "coached", gameId } as const;
+          rememberPlayEntry(entry);
+          setPlayEntry(entry);
+        }}
+      />
+    ) : null;
+
+  if (boardFirst && playScreen) {
+    return (
+      <AppShell
+        mode={{
+          kind: "focus",
+          exitLabel: "Back to game mode",
+          onExit: () => {
+            setView("play-mode");
+          },
+        }}
+      >
+        {playScreen}
+      </AppShell>
+    );
+  }
+
   return (
     <div
       className={extensionPanel ? "app-frame" : "app-frame app-frame--desktop"}
@@ -2473,36 +2655,7 @@ function PlayerApp({
         </AccountPanel>
       )}
 
-      {view === "play" ? (
-        <PlayGameScreen
-          compact={extensionPanel}
-          noteScope={history.name}
-          mode={playMode}
-          readyToStart={profileReady}
-          placementCount={placementCount(ratings.at(-1))}
-          resumeGameId={playEntry?.gameId}
-          engine={engine}
-          assessPosition={readBoardPosition}
-          analyzeCoachMove={loadReviewReply}
-          analyzeCoachObservation={loadCoachObservation}
-          repository={repository}
-          createGameId={newGameId}
-          createPositionId={newPositionId}
-          targetElo={targetElo}
-          focusTheme={profile.nextGame.focus}
-          focusTitle={titleCase(profile.nextGame.focus)}
-          focus={focus}
-          onGameCompleted={handleCompletedTutorGame}
-          onChangeMode={() => {
-            setView("play-mode");
-          }}
-          onCoachJoined={(gameId) => {
-            const entry = { mode: "coached", gameId } as const;
-            rememberPlayEntry(entry);
-            setPlayEntry(entry);
-          }}
-        />
-      ) : null}
+      {playScreen}
 
       {view === "play-mode" ? (
         <main className="content-shell play-mode-page">
@@ -2516,7 +2669,12 @@ function PlayerApp({
               activeMode={playMode}
               activeGameId={playEntry?.gameId}
               ready={profileReady}
-              onOpen={openGame}
+              onOpen={(mode) => {
+                openGame(mode);
+              }}
+              onBlindfold={() => {
+                openGame("coached", true);
+              }}
               onNextMove={() => {
                 setView("next-move");
               }}

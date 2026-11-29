@@ -105,6 +105,27 @@
   outline-offset: 2px;
 }
 
+.game-watch__marker:active span {
+  border-color: var(--ui-color-ink);
+}
+
+@media (hover: hover) {
+  .game-watch__marker:hover span {
+    border-color: var(--ui-color-ink);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .game-watch__marker span {
+    transition: scale var(--ui-motion-fast) ease-out;
+  }
+
+  .game-watch__marker:active span {
+    scale: 0.87;
+    transition-duration: 0s;
+  }
+}
+
 .game-watch__caption {
   display: flex;
   justify-content: space-between;

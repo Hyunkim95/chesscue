@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openRook } from "./rook-companion";
 
 // Hands-free in a moment: Rook reads each line aloud, then listens; saying
 // "next" steps through the answer and a spoken question gets an answer.
@@ -63,6 +64,7 @@ test("hands-free reads Rook aloud and steps through the answer by voice", async 
   await page.getByRole("button", { name: "Show me" }).click();
   const steps = page.getByRole("group", { name: "Step through the line" });
   await expect(steps).toContainText("Step 1 of 3");
+  await openRook(page);
   await page.getByRole("button", { name: "Hands-free voice" }).click();
   await expect(
     page.getByRole("button", { name: "Hands-free voice" }),
@@ -150,6 +152,7 @@ test("hands-free never hears Rook's own voice as a question", async ({
   ).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Show me" }).click();
   const steps = page.getByRole("group", { name: "Step through the line" });
+  await openRook(page);
   await page.getByRole("button", { name: "Hands-free voice" }).click();
   // Rook reads step 1, then listens. A tap moves on while the mic is open.
   await expect(page.getByText("Listening", { exact: false })).toBeVisible({

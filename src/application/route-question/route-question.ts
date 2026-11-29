@@ -100,6 +100,23 @@ function actionFor(
   }
 }
 
+function localPreview(
+  text: string,
+  fen: string,
+  signal: AbortSignal,
+): QuestionOutcome {
+  if (signal.aborted || !/^\s*(?:what if|why not)\b/i.test(text))
+    return { kind: "unrouted" };
+  const move = writtenMove(text, fen);
+  if (!move) return { kind: "unrouted" };
+  return {
+    kind: "confirm",
+    action: { kind: "what-if", uci: move.lan },
+    label: describe["what-if"](move.san),
+    understood: `Local move parser understood · what-if · ${move.san}`,
+  };
+}
+
 export async function routeQuestion({
   text,
   fen,
@@ -130,7 +147,7 @@ export async function routeQuestion({
   const context = { text, fen, learnerPlayed, legalMoves };
   const viaCloud = online && cloud !== undefined;
   const router = viaCloud ? cloud : device;
-  if (!router) return { kind: "unrouted" };
+  if (!router) return localPreview(text, fen, signal);
   let intent = await router.route(context, signal);
   let model = router.model;
   // Online but the cloud failed: fall back to the device model, offline style.
@@ -140,7 +157,7 @@ export async function routeQuestion({
     model = device.model;
     confirm = true;
   }
-  if (intent === undefined) return { kind: "unrouted" };
+  if (intent === undefined) return localPreview(text, fen, signal);
   const action = actionFor(intent, text, fen, boardMoveUci);
   if (action === "needs-move")
     return {

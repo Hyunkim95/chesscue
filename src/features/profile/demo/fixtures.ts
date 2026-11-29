@@ -1,5 +1,5 @@
-import jadeArt from "../../../assets/brand/rank-jade.webp";
-import crownArt from "../../../assets/brand/rank-crown.webp";
+import jadeArt from "../../../assets/brand/rank-jade.svg";
+import crownArt from "../../../assets/brand/rank-crown.svg";
 import type { Progress } from "../../../domain/progress/types";
 import type { ProfileScreenProps } from "../ProfileScreen";
 
@@ -76,11 +76,6 @@ export const activeProfile: ProfileScreenProps = {
   onOpenAccount: () => undefined,
   onOpenSky: noop,
   onImportFrom: noop,
-  geminiKey: {
-    lastFour: undefined,
-    onSave: () => Promise.resolve("saved"),
-    onRemove: noop,
-  },
 };
 
 export const newProfile: ProfileScreenProps = {

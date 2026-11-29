@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Chip as SuggestionChip } from "../../domain/session/types";
-import { Button, ChipRow, Pill } from "./primitives";
+import { Button, ChipRow, Modal, Pill } from "./primitives";
 
 afterEach(cleanup);
 
@@ -46,4 +46,17 @@ it("dims every chip while Rook works and spins the one that started it", () => {
   fireEvent.click(why);
   fireEvent.click(done);
   expect(onSelect).not.toHaveBeenCalled();
+});
+
+it("bursts into glints around a lit star when a celebration opens", () => {
+  const { container } = render(
+    <Modal open celebrate title="You spotted it!">
+      <button type="button">Continue</button>
+    </Modal>,
+  );
+  const sparks = container.querySelector(".ui-modal__sparks");
+  expect(sparks).toHaveAttribute("aria-hidden", "true");
+  expect(sparks?.querySelector(".ui-modal__star")).not.toBeNull();
+  expect(sparks?.querySelectorAll("i .ui-glint")).toHaveLength(12);
+  expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
 });

@@ -1,7 +1,27 @@
 import { Chess, type Move, type Square } from "chess.js";
 
 import type { BoardArrow } from "./board-move-cues";
-import { PIECE_VALUE, opponent } from "./board-relations";
+import { capturedSquare, PIECE_VALUE, opponent } from "./board-relations";
+
+// A useful reply for a hint must be legal and hold up to an immediate
+// recapture. This shows one defence without grading the proposed move.
+export function directCaptureReply(move: Move): Move | undefined {
+  const gained = move.captured ? PIECE_VALUE[move.captured] : 0;
+  const available = PIECE_VALUE[move.piece] - gained;
+  if (move.promotion || available < 0) return undefined;
+  return new Chess(move.after).moves({ verbose: true }).find((reply) => {
+    if (!reply.captured || capturedSquare(reply) !== move.to) return false;
+    return (
+      PIECE_VALUE[reply.piece] <= available ||
+      !new Chess(reply.after)
+        .moves({ verbose: true })
+        .some(
+          (recapture) =>
+            recapture.captured && capturedSquare(recapture) === reply.to,
+        )
+    );
+  });
+}
 
 // The checks, captures and threats scan: every forcing move for the side to
 // move, so a learner can practise looking at them before choosing. It lists

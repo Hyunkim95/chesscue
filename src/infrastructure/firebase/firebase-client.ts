@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   initializeAppCheck,
   ReCaptchaEnterpriseProvider,
@@ -42,9 +43,13 @@ export interface InitializeFirebaseOptions {
 
 declare global {
   var FIREBASE_APPCHECK_DEBUG_TOKEN: boolean | string | undefined;
+  // Defined by vite.config.ts: a string only in the judges' extension build.
+  const __JUDGES_APP_CHECK_TOKEN__: string | null;
 }
 
 const APP_NAME = "adaptive-chess-tutor";
+// Firebase debug tokens are UUIDs.
+const debugToken = z.uuid();
 
 const messageFrom = (error: unknown): string =>
   error instanceof Error ? error.message : "Firebase initialization failed.";
@@ -61,7 +66,14 @@ export const initializeFirebaseClient = (
   }
 
   try {
-    if (
+    // The judges' side-panel build carries one fixed debug token, registered
+    // in the Firebase console and kept out of the repository (owner decision,
+    // 28 November 2026; revoke after judging). Only an extension build reads
+    // it, so the web bundle never contains it.
+    const judgesToken = debugToken.safeParse(__JUDGES_APP_CHECK_TOKEN__).data;
+    if (options.enableAppCheck === true && judgesToken !== undefined) {
+      globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN ??= judgesToken;
+    } else if (
       options.appCheckDebug === true ||
       (options.enableAppCheck === true &&
         import.meta.env.MODE === "extension" &&

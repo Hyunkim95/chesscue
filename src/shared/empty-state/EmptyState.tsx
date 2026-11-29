@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import bronzeRook from "../../assets/brand/rating-rook.webp";
 import rook from "../../assets/brand/rook.webp";
+import { RookCharacter } from "../rook/RookCharacter";
 import "./empty-state.css";
 
 export function EmptyState({
@@ -23,8 +24,14 @@ export function EmptyState({
       aria-label={title}
     >
       <div className="empty-state__art" aria-hidden="true">
-        {art === "race" && <img src={bronzeRook} alt="" />}
-        <img src={art === "practice" ? bronzeRook : rook} alt="" />
+        {art === "race" ? (
+          <>
+            <img src={bronzeRook} alt="" />
+            <img src={rook} alt="" />
+          </>
+        ) : (
+          <RookCharacter mood="idle" />
+        )}
       </div>
       <div className="empty-state__body">
         <h2>{title}</h2>

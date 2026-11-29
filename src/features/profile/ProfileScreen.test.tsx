@@ -37,7 +37,9 @@ describe("ProfileScreen", () => {
   it("shows streak with best, XP with level, and opens the sky from ideas spotted", () => {
     const onOpenSky = vi.fn();
     render(<ProfileScreen {...activeProfile} onOpenSky={onOpenSky} />);
-    expect(screen.getByText("day streak · best 9")).toBeVisible();
+    expect(screen.getByText("day streak ·")).toHaveTextContent(
+      "day streak · best 9",
+    );
     expect(screen.getByText("XP · level 4")).toBeVisible();
     fireEvent.click(
       screen.getByRole("button", { name: "2 ideas spotted. Open your sky" }),
@@ -141,5 +143,84 @@ describe("ProfileScreen", () => {
   ] as const)("describes the %s sync state", (syncState, text) => {
     render(<ProfileScreen {...activeProfile} syncState={syncState} />);
     expect(screen.getByRole("status")).toHaveTextContent(text);
+  });
+
+  describe("How Rook thinks", () => {
+    const section = () =>
+      screen.getByRole("region", { name: "How Rook thinks" });
+    const row = (name: string) => {
+      const found = within(section())
+        .getAllByRole("listitem")
+        .find((item) => item.querySelector("b")?.textContent === name);
+      if (!found) throw new Error(`No row for ${name}`);
+      return found;
+    };
+
+    it("is absent until the screen is told where Rook runs", () => {
+      render(<ProfileScreen {...activeProfile} />);
+      expect(
+        screen.queryByRole("region", { name: "How Rook thinks" }),
+      ).toBeNull();
+    });
+
+    it("names each engine and where it runs, with Nano ready online", () => {
+      render(
+        <ProfileScreen
+          {...activeProfile}
+          thinking={{ online: true, nano: "ready", cloud: true }}
+        />,
+      );
+      expect(row("Stockfish")).toHaveTextContent("On this device");
+      expect(row("Stockfish")).toHaveTextContent("Ready");
+      expect(row("Gemini Nano")).toHaveTextContent(
+        "On this device · Firebase AI Logic",
+      );
+      expect(row("Gemini Nano")).toHaveTextContent("Ready");
+      expect(row("Gemini Nano")).toHaveTextContent("even offline");
+      expect(row("Gemini Flash")).toHaveTextContent(
+        "Cloud · Firebase AI Logic",
+      );
+      expect(row("Gemini Flash")).toHaveTextContent("Online");
+      expect(row("Gemini Flash")).toHaveTextContent(
+        "checked against the board",
+      );
+    });
+
+    it("says the cloud reads words where the browser has no Nano", () => {
+      render(
+        <ProfileScreen
+          {...activeProfile}
+          thinking={{ online: true, nano: "absent", cloud: true }}
+        />,
+      );
+      expect(row("Gemini Nano")).toHaveTextContent("Not in this browser");
+      expect(row("Gemini Nano")).toHaveTextContent(
+        "Firebase reads your words in the cloud instead",
+      );
+    });
+
+    it("offline without Nano, Rook answers from the board and Stockfish stays ready", () => {
+      render(
+        <ProfileScreen
+          {...activeProfile}
+          thinking={{ online: false, nano: "downloadable", cloud: true }}
+        />,
+      );
+      expect(row("Stockfish")).toHaveTextContent("Ready");
+      expect(row("Gemini Nano")).toHaveTextContent("Not downloaded");
+      expect(row("Gemini Nano")).toHaveTextContent("answers from the board");
+      expect(row("Gemini Flash")).toHaveTextContent("Offline");
+      expect(row("Gemini Flash")).toHaveTextContent("his own checked captions");
+    });
+
+    it("says when the build has no cloud route", () => {
+      render(
+        <ProfileScreen
+          {...activeProfile}
+          thinking={{ online: true, nano: "ready", cloud: false }}
+        />,
+      );
+      expect(row("Gemini Flash")).toHaveTextContent("Off in this build");
+    });
   });
 });

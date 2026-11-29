@@ -1,13 +1,18 @@
-import amethystArt from "../../assets/brand/rank-amethyst.webp";
-import copperArt from "../../assets/brand/rating-rook.webp";
-import crownArt from "../../assets/brand/rank-crown.webp";
-import jadeArt from "../../assets/brand/rank-jade.webp";
-import sapphireArt from "../../assets/brand/rank-sapphire.webp";
+import { useState } from "react";
+import amethystArt from "../../assets/brand/rank-amethyst.svg";
+import copperArt from "../../assets/brand/rank-copper.svg";
+import crownArt from "../../assets/brand/rank-crown.svg";
+import jadeArt from "../../assets/brand/rank-jade.svg";
+import sapphireArt from "../../assets/brand/rank-sapphire.svg";
 import type { AchievementId, Progress } from "../../domain/progress/types";
 import type { SavedImportUsernames } from "../../infrastructure/persistence/import-usernames";
 import { Avatar, Pill, Toggle } from "../../shared/ui/primitives";
+import {
+  playSound,
+  setSoundEffectsEnabled,
+  soundEffectsEnabled,
+} from "../../shared/ui/sound-effects";
 import { achievementCopy, lockedAchievements } from "./achievement-copy";
-import { GeminiKeySetting, type GeminiKeyProps } from "./GeminiKeySetting";
 import "./profile-screen.css";
 
 // The rated ranks from src/domain/game/rank-path.ts.
@@ -35,7 +40,19 @@ export interface ProfileScreenProps {
   readonly onOpenAccount: () => void;
   readonly onOpenSky: () => void;
   readonly onImportFrom: (site: ImportProvider) => void;
-  readonly geminiKey: GeminiKeyProps;
+  // Where Rook's thinking runs on this browser right now.
+  readonly thinking?: RookThinking | undefined;
+}
+
+// Gemini Nano in this browser: ready, still to download, absent, or not yet
+// known.
+export type NanoStatus = "checking" | "ready" | "downloadable" | "absent";
+
+export interface RookThinking {
+  readonly online: boolean;
+  readonly nano: NanoStatus;
+  // Firebase AI Logic is configured in this build.
+  readonly cloud: boolean;
 }
 
 const RANKS: readonly { readonly name: RankName; readonly art: string }[] = [
@@ -69,7 +86,7 @@ export function ProfileScreen(props: ProfileScreenProps) {
   const { progress } = props;
   return (
     <div className="profile-screen">
-      <div className="profile-screen__column">
+      <div className="profile-screen__overview">
         <ProfileHead {...props} />
         <div className="profile-tiles">
           <div className="profile-tile">
@@ -79,7 +96,12 @@ export function ProfileScreen(props: ProfileScreenProps) {
               <span aria-hidden="true">🔥 </span>
               {progress.streak.current}
             </b>
-            <small>day streak · best {String(progress.streak.best)}</small>
+            <small>
+              day streak ·{" "}
+              <span className="profile-streak-best">
+                best {String(progress.streak.best)}
+              </span>
+            </small>
           </div>
           <div className="profile-tile">
             <b className="profile-tile__value profile-tile__value--brass">
@@ -101,18 +123,21 @@ export function ProfileScreen(props: ProfileScreenProps) {
             </small>
           </button>
         </div>
+      </div>
+      <div className="profile-screen__column">
         <RankPath
           current={props.rank.name}
           rating={props.rating}
           nextRank={props.nextRank}
         />
-      </div>
-      <div className="profile-screen__column">
         <Achievements
           earned={progress.achievements}
           unitTitles={props.unitTitles}
           stageTitles={props.stageTitles}
         />
+      </div>
+      <div className="profile-screen__column profile-screen__preferences">
+        {props.thinking && <HowRookThinks {...props.thinking} />}
         <Settings {...props} />
       </div>
     </div>
@@ -266,6 +291,95 @@ function LockShape() {
   );
 }
 
+type Tone = "on" | "off" | "wait";
+
+const NANO_STATE: Record<NanoStatus, { readonly tone: Tone; text: string }> = {
+  checking: { tone: "wait", text: "Checking…" },
+  ready: { tone: "on", text: "Ready" },
+  downloadable: { tone: "off", text: "Not downloaded" },
+  absent: { tone: "off", text: "Not in this browser" },
+};
+
+// The three engines behind Rook and where each runs (docs/AI_ROUTING.md):
+// Stockfish decides, Nano reads the player's words on the device, and the
+// cloud model writes reasons that code checks against the board.
+function HowRookThinks({ online, nano, cloud }: RookThinking) {
+  const nanoState = NANO_STATE[nano];
+  const nanoNote =
+    nano === "ready" || nano === "checking"
+      ? "Reads what you type or say, privately, even offline."
+      : cloud && online
+        ? "Online, Firebase reads your words in the cloud instead."
+        : "Tap a chip or name a move, and Rook answers from the board.";
+  const flash: { readonly tone: Tone; text: string } = !cloud
+    ? { tone: "off", text: "Off in this build" }
+    : online
+      ? { tone: "on", text: "Online" }
+      : { tone: "off", text: "Offline" };
+  const rows = [
+    {
+      id: "stockfish",
+      glyph: "♜",
+      name: "Stockfish",
+      where: "On this device",
+      note: "Decides every move and line. Always works offline.",
+      tone: "on",
+      state: "Ready",
+    },
+    {
+      id: "nano",
+      glyph: "✦",
+      name: "Gemini Nano",
+      where: "On this device · Firebase AI Logic",
+      note: nanoNote,
+      tone: nanoState.tone,
+      state: nanoState.text,
+    },
+    {
+      id: "flash",
+      glyph: "☁",
+      name: "Gemini Flash",
+      where: "Cloud · Firebase AI Logic",
+      note:
+        online && cloud
+          ? "Writes why a move works. Each sentence is checked against the board first."
+          : "Rook keeps to his own checked captions.",
+      tone: flash.tone,
+      state: flash.text,
+    },
+  ] as const;
+  return (
+    <section className="profile-section" aria-labelledby="profile-thinking">
+      <h2 className="profile-label" id="profile-thinking">
+        How Rook thinks
+      </h2>
+      <ul className="profile-settings">
+        {rows.map((row) => (
+          <li
+            key={row.id}
+            className={`profile-setting profile-engine profile-engine--${row.tone}`}
+          >
+            <span className="profile-setting__glyph" aria-hidden="true">
+              {row.glyph}
+            </span>
+            <span className="profile-setting__text profile-engine__text">
+              <span className="profile-engine__head">
+                <b>{row.name}</b>
+                <span className="profile-engine__state">
+                  <i aria-hidden="true" />
+                  {row.state}
+                </span>
+              </span>
+              <small>{row.where}</small>
+              <small className="profile-engine__note">{row.note}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Settings({
   voice,
   onVoiceChange,
@@ -273,15 +387,29 @@ function Settings({
   syncState,
   onOpenAccount,
   onImportFrom,
-  geminiKey,
 }: ProfileScreenProps) {
   const sync = SYNC_COPY[syncState];
+  const [sounds, setSounds] = useState(soundEffectsEnabled);
   return (
-    <section className="profile-section" aria-labelledby="profile-settings">
+    <section
+      className="profile-section profile-section--settings"
+      aria-labelledby="profile-settings"
+    >
       <h2 className="profile-label" id="profile-settings">
         Settings
       </h2>
       <ul className="profile-settings">
+        <li className="profile-setting">
+          <Toggle
+            label="Sound effects"
+            checked={sounds}
+            onChange={(enabled) => {
+              setSoundEffectsEnabled(enabled);
+              setSounds(enabled);
+              if (enabled) playSound("move");
+            }}
+          />
+        </li>
         <li className="profile-setting profile-setting--voice">
           <Toggle
             label="Rook reads aloud"
@@ -305,7 +433,7 @@ function Settings({
               {username ? (
                 <span className="profile-setting__text profile-setting__account">
                   <small>{name}</small>
-                  <b>{username}</b>
+                  <b title={username}>{username}</b>
                 </span>
               ) : (
                 <span className="profile-setting__text profile-setting__text--quiet">
@@ -325,7 +453,6 @@ function Settings({
             </li>
           );
         })}
-        <GeminiKeySetting {...geminiKey} />
         <li className={`profile-setting profile-setting--sync-${syncState}`}>
           <span className="profile-setting__glyph" aria-hidden="true">
             {sync.glyph}

@@ -5,21 +5,16 @@ import { RookBubble } from "./RookBubble";
 
 afterEach(cleanup);
 
-it("replays the fade-in for a new line but not for a re-render of the same one", () => {
+it("updates a formatted message in the same live region", () => {
   const { rerender } = render(<RookBubble>Let me see…</RookBubble>);
-  const first = screen.getByText("Let me see…");
-  rerender(
-    <RookBubble>
-      <>Let me see…</>
-    </RookBubble>,
-  );
-  expect(screen.getByText("Let me see…")).toBe(first);
+  const caption = screen.getByText("Let me see…");
+  expect(caption).toHaveAttribute("aria-live", "polite");
+
   rerender(
     <RookBubble>
       I answer <b>Kg8</b>.
     </RookBubble>,
   );
-  const answer = screen.getByText("Kg8").closest(".rook-bubble__line");
-  expect(answer).not.toBe(first);
-  expect(answer).toHaveTextContent("I answer Kg8.");
+  expect(screen.getByText("Kg8").closest("[aria-live]")).toBe(caption);
+  expect(caption).toHaveTextContent("I answer Kg8.");
 });

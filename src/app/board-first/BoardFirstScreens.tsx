@@ -7,7 +7,14 @@ import {
   LoadingState,
   PositionLoading,
 } from "../../shared/loading/LoadingState";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   explainWhy,
@@ -17,14 +24,26 @@ import { checkTry } from "../../application/run-moment/check-try";
 import { momentRecord } from "../../application/run-moment/moment-record";
 import { pickHint } from "../../application/route-question/pick-hint";
 import { readDanger } from "../../application/route-question/read-danger";
+import { routeNanoFirst } from "../../application/route-question/route-nano-first";
+import { routePractice } from "../../application/route-question/route-practice";
 import { routeQuestion } from "../../application/route-question/route-question";
+import {
+  todayPracticePlaybook,
+  type PracticeGoal,
+} from "../../domain/session/practice-goal";
 import type { QuestionRouter } from "../../application/route-question/question-router";
+import type { LineSplitPort } from "../../application/run-moment/read-line";
 import type { WhyInput } from "../../domain/analysis/why-packet";
+import {
+  lineStoryboard,
+  tacticFrame,
+} from "../../domain/analysis/line-storyboard";
 import type { ObservedMove } from "../../domain/curriculum/game-drill";
 import {
   followUpPackSchema,
   type FollowUpPuzzle,
 } from "../../domain/curriculum/follow-up-puzzles";
+import { readGoodMove } from "../../domain/curriculum/good-moves";
 import { canUse } from "../../domain/entitlements";
 import { rankForElo, ranks } from "../../domain/game/rank-path";
 import { INITIAL_PLAYER_ELO, type RatingEntry } from "../../domain/game/rating";
@@ -45,12 +64,22 @@ import {
   MomentScreen,
   type MomentSpec,
 } from "../../features/moment/MomentScreen";
-import { ProfileScreen } from "../../features/profile/ProfileScreen";
+import {
+  ProfileScreen,
+  type NanoStatus,
+} from "../../features/profile/ProfileScreen";
 import { rankArt } from "../../features/progression/rank-art";
 import { RecapScreen } from "../../features/recap/RecapScreen";
+import { recapRookLine } from "../../features/recap/recap-line";
 import { SkyScreen } from "../../features/sky/SkyScreen";
-import { TodayScreen, type TodayState } from "../../features/today/TodayScreen";
+import {
+  TodayRookConversation,
+  TodayScreen,
+  type TodayState,
+  type TodayTalk,
+} from "../../features/today/TodayScreen";
 import { detectOnDeviceCapability } from "../../infrastructure/ai/on-device-capability";
+import { loadFirebaseClientConfig } from "../../infrastructure/config/firebase-environment";
 import { StockfishAnalysisEngine } from "../../infrastructure/engine/stockfish-analysis-engine";
 import type { PlayerHistory } from "../../infrastructure/persistence/player-history";
 import { AppShell } from "../../shared/navigation/AppShell";
@@ -60,6 +89,7 @@ import {
 } from "../../shared/navigation/history-entry";
 import type { TabId } from "../../shared/navigation/TabBar";
 import { NetworkPill } from "../../shared/rook/NetworkPill";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import {
   Avatar,
   Pill,
@@ -78,17 +108,17 @@ import {
 } from "./moment-specs";
 import type { BoardFirstView } from "./flag";
 import { readBar } from "./read-bar";
-import {
-  forgetGeminiKey,
-  GEMINI_KEY_CHANGE,
-  geminiKey as geminiKeyText,
-  readGeminiKey,
-  saveGeminiKey,
-} from "../../infrastructure/persistence/gemini-key";
-import type { GeminiKeySave } from "../../features/profile/GeminiKeySetting";
+import type { PositionInput } from "../../domain/analysis/position-packet";
+import type { createOpenQuestionWriter } from "../../infrastructure/ai/reasoning-gemini";
+import type { answerOpenQuestion } from "../../application/explain-why/explain-reasoning";
+import { forgetSavedGeminiKey } from "../../infrastructure/persistence/gemini-key";
 import { serialEngine } from "./serial-engine";
 
 const engine = serialEngine(new StockfishAnalysisEngine());
+// Whether this build reaches Gemini through Firebase AI Logic at all, read
+// from configuration so Firebase stays out of the first load (SLO-014).
+const firebaseConfig = loadFirebaseClientConfig();
+const cloudConfigured = firebaseConfig.ok && firebaseConfig.value !== null;
 const pack = followUpPackSchema.parse(puzzlePack);
 const stages: readonly CurriculumStage[] = curriculum.stages.map((stage) => ({
   stageId: stage.id,
@@ -149,8 +179,8 @@ let routerModule:
       readonly device: QuestionRouter | undefined;
     }>
   | undefined;
-// Nano is set up once. Flash runs on the player's own key, so it is made per
-// question: saving or removing the key applies at once.
+// Both run through Firebase AI Logic: the hybrid reader (Nano on the device,
+// the cloud elsewhere) is set up once, and Flash is made per question.
 async function questionRouters(): Promise<{
   cloud?: QuestionRouter;
   device?: QuestionRouter;
@@ -171,11 +201,27 @@ async function questionRouters(): Promise<{
   }
 }
 
+// "Say your line": the hybrid reader cuts unpunctuated speech into moves
+// (Nano on the device, the cloud elsewhere). Code reads every move.
+let lastLineModel = "Gemini Nano";
+const lineSplitter: LineSplitPort = {
+  get model() {
+    return lastLineModel;
+  },
+  async splitLine(text, signal) {
+    const { device } = await questionRouters();
+    if (!device?.splitLine || signal.aborted) return undefined;
+    const parts = await device.splitLine(text, signal);
+    lastLineModel = device.model;
+    return parts;
+  },
+};
+
 let whyModule:
   | Promise<{ readonly createFlashWhyWriter: () => WhyWriter | undefined }>
   | undefined;
 // Why the solved move is good: Stockfish's searches, Gemini Flash's words on
-// the player's own key, then the checker. undefined keeps the code caption.
+// Firebase AI Logic, then the checker. undefined keeps the code caption.
 async function explainWhyOnline(
   input: WhyInput,
   signal: AbortSignal,
@@ -198,17 +244,42 @@ async function explainWhyOnline(
   return result.kind === "written" ? result.text : undefined;
 }
 
-// Google checks the key before it is kept, so a typo never silently turns
-// Rook's online explanations off.
-async function saveCheckedGeminiKey(text: string): Promise<GeminiKeySave> {
-  const key = geminiKeyText.safeParse(text.trim());
-  if (!key.success) return "invalid";
-  // Loaded on demand: cloud code stays out of the first screen (SLO-014).
-  const { checkGeminiKey } =
-    await import("../../infrastructure/ai/player-gemini");
-  const check = await checkGeminiKey(key.data, AbortSignal.timeout(10_000));
-  if (check.status !== "ok") return check.status;
-  return saveGeminiKey(key.data) ? "saved" : "unsaved";
+let openModules:
+  | Promise<
+      readonly [
+        { readonly createOpenQuestionWriter: typeof createOpenQuestionWriter },
+        { readonly answerOpenQuestion: typeof answerOpenQuestion },
+      ]
+    >
+  | undefined;
+// An open question while solving: Gemini Flash through Firebase AI Logic,
+// from checked facts that never name the answer, then the checker.
+// undefined keeps Rook's code answer.
+async function answerOpenOnline(
+  { text, ...input }: { readonly text: string } & PositionInput,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  openModules ??= Promise.all([
+    import("../../infrastructure/ai/reasoning-gemini"),
+    import("../../application/explain-why/explain-reasoning"),
+  ]);
+  try {
+    const [writers, reasoning] = await openModules;
+    const writer = writers.createOpenQuestionWriter();
+    if (!writer) return undefined;
+    const result = await reasoning.answerOpenQuestion({
+      input,
+      question: text,
+      frames: [],
+      analyze: analyzePosition,
+      writer,
+      signal,
+    });
+    return result.kind === "written" ? result.text : undefined;
+  } catch {
+    openModules = undefined;
+    return undefined;
+  }
 }
 
 function analyzePosition(fen: string, multiPv: number, signal: AbortSignal) {
@@ -228,6 +299,35 @@ function puzzlePrompt(id: string): string {
     : "Is there something here?";
 }
 
+type TeachingTactic = NonNullable<ReturnType<typeof tacticFrame>>["kind"];
+
+function opensWithTactic(
+  fen: string,
+  firstMove: string | undefined,
+  motif: TeachingTactic,
+): boolean {
+  const turn = fen.split(" ")[1] === "b" ? "b" : "w";
+  return (
+    firstMove !== undefined && tacticFrame(fen, firstMove, turn)?.kind === motif
+  );
+}
+
+function practisesTactic(position: MomentSpec, motif: TeachingTactic): boolean {
+  if (position.danger || position.goal.kind !== "material") return false;
+  if (opensWithTactic(position.fen, position.bestUci, motif)) return true;
+  if (!position.calculate) return false;
+  return lineStoryboard(position.fen, position.solutionLine.slice(0, 5)).some(
+    (step, index, steps) => {
+      const previous = steps[index - 1];
+      return (
+        step.by === "learner" &&
+        previous !== undefined &&
+        opensWithTactic(previous.fen, step.moveUci, motif)
+      );
+    },
+  );
+}
+
 function momentPath(id: string): string {
   return `#moment/${encodeURIComponent(id)}`;
 }
@@ -240,6 +340,25 @@ function linkedMoment(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+// Chances the player took in real games and has since tried from a game's
+// replay, so a miss there comes back on Today.
+function chancesTried(
+  games: readonly ObservedMove[],
+  attempts: readonly MomentAttemptRecord[],
+): readonly ObservedMove[] {
+  const tried = new Set(
+    attempts.flatMap(({ source }) =>
+      source.kind === "game" ? [`${source.gameId}:${String(source.ply)}`] : [],
+    ),
+  );
+  return games.filter(
+    (observed) =>
+      observed.outcome === "matched" &&
+      tried.has(gameMomentId(observed)) &&
+      readGoodMove(observed)?.kind === "tactic",
+  );
 }
 
 // Plies that count as the opening, as in the game analysis's phases.
@@ -285,22 +404,16 @@ export function BoardFirstScreens({
   readonly onImport: () => void;
   readonly onImportFrom: (site: GameSite) => void;
 }) {
+  const companion = useRookCompanion();
   const online = useOnline();
+  // A key saved by the earlier build is no longer used; remove it.
+  useEffect(() => {
+    forgetSavedGeminiKey();
+  }, []);
   const [attempts, setAttempts] = useState<
     readonly MomentAttemptRecord[] | undefined
   >(() => attemptCache.get(history));
   const [moment, setMoment] = useState<MomentSpec | undefined>();
-  // The player's own Gemini key, kept in step with saves from any screen.
-  const [geminiKey, setGeminiKey] = useState(readGeminiKey);
-  useEffect(() => {
-    const update = () => {
-      setGeminiKey(readGeminiKey());
-    };
-    window.addEventListener(GEMINI_KEY_CHANGE, update);
-    return () => {
-      window.removeEventListener(GEMINI_KEY_CHANGE, update);
-    };
-  }, []);
   const [voice, setVoice] = useState(() => {
     try {
       return localStorage.getItem(VOICE_KEY) === "1";
@@ -316,6 +429,26 @@ export function BoardFirstScreens({
     let live = true;
     void detectOnDeviceCapability().then((capability) => {
       if (live) setNanoReady(capability.status === "available");
+    });
+    return () => {
+      live = false;
+    };
+  }, [view]);
+
+  // Profile's "How Rook thinks": whether Nano is in this browser.
+  const [nanoStatus, setNanoStatus] = useState<NanoStatus>("checking");
+  useEffect(() => {
+    if (view !== "profile") return;
+    let live = true;
+    void detectOnDeviceCapability().then(({ status }) => {
+      if (!live) return;
+      setNanoStatus(
+        status === "available"
+          ? "ready"
+          : status === "downloadable" || status === "downloading"
+            ? "downloadable"
+            : "absent",
+      );
     });
     return () => {
       live = false;
@@ -355,6 +488,7 @@ export function BoardFirstScreens({
     () =>
       pickToday({
         moments: games.filter(({ outcome }) => outcome === "retry"),
+        chancesTaken: chancesTried(games, attempts ?? []),
         attempts: attempts ?? [],
         puzzles: pack.puzzles,
         stars: progress.stars,
@@ -391,6 +525,210 @@ export function BoardFirstScreens({
         : undefined,
     [pick, view],
   );
+  // Talking to Rook on Today: what the player wants to work on.
+  const [talk, setTalk] = useState<{
+    readonly line?: { readonly text: string; readonly understood?: string };
+    readonly confirm?: {
+      readonly goal: PracticeGoal;
+      readonly label: string;
+      readonly understood: string;
+    };
+  }>({});
+  const [talking, setTalking] = useState(false);
+  const practiceRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(
+    () => () => {
+      practiceRequest.current?.abort();
+    },
+    [view],
+  );
+  // Navigation questions belong to the surface where the player asks them.
+  const [talkView, setTalkView] = useState(view);
+  if (talkView !== view) {
+    setTalkView(view);
+    setTalk({});
+  }
+
+  // A checked position from the player's own games they have not practised.
+  function findMoment(
+    fits: (spec: MomentSpec) => boolean,
+    outcome: ObservedMove["outcome"] = "retry",
+  ) {
+    const tried = new Set(
+      (attempts ?? []).flatMap(({ source }) =>
+        source.kind === "game"
+          ? [`${source.gameId}:${String(source.ply)}`]
+          : [],
+      ),
+    );
+    for (const observed of games) {
+      if (observed.outcome !== outcome || tried.has(gameMomentId(observed)))
+        continue;
+      const spec = momentFromGame(observed, units);
+      if (spec && fits(spec)) return spec;
+    }
+    return undefined;
+  }
+
+  function navigateTab(tab: TabId) {
+    if (tab === "play") onPlay();
+    else if (tab === "games") onGames();
+    else navigate(tab);
+  }
+
+  type PracticeAction =
+    | { readonly kind: "open"; readonly position: MomentSpec }
+    | { readonly kind: "navigate"; readonly run: () => void };
+
+  function availablePracticeAction(
+    goal: PracticeGoal,
+  ): PracticeAction | undefined {
+    const { action } = todayPracticePlaybook.actions[goal];
+    switch (action.kind) {
+      case "open-today": {
+        const position = todayPosition();
+        return position && { kind: "open", position };
+      }
+      case "open-game-position": {
+        const position = findMoment((spec) =>
+          action.exercise === "calculate"
+            ? spec.calculate === true
+            : spec.danger !== undefined,
+        );
+        return position && { kind: "open", position };
+      }
+      case "open-tactic": {
+        const matches = (spec: MomentSpec) =>
+          practisesTactic(spec, action.motif);
+        const game = findMoment(matches) ?? findMoment(matches, "matched");
+        if (game) return { kind: "open", position: game };
+        const [puzzle] = recommendedPuzzles({
+          puzzles: pack.puzzles.filter(
+            ({ unitId, fen, solution }) =>
+              unitId === action.unitId &&
+              puzzleGoal(fen, solution).kind === "material" &&
+              opensWithTactic(fen, solution[0], action.motif),
+          ),
+          attempts: attempts ?? [],
+          stars: progress.stars,
+          count: 1,
+        });
+        const position =
+          puzzle && momentFromPuzzle(puzzle, units, PUZZLE_LABEL);
+        return position && { kind: "open", position };
+      }
+      case "navigate":
+        return {
+          kind: "navigate",
+          run: () => {
+            const { destination } = action;
+            if (destination === "profile") navigate("profile");
+            else if (destination === "import") onImport();
+            else navigateTab(destination);
+          },
+        };
+    }
+  }
+
+  function sayUnavailable(goal: PracticeGoal, understood: string) {
+    const action = todayPracticePlaybook.actions[goal];
+    setTalk({
+      line: {
+        text:
+          "unavailable" in action
+            ? action.unavailable
+            : "That action isn't available here.",
+        understood,
+      },
+    });
+  }
+
+  function goTo(goal: PracticeGoal, understood: string) {
+    const action = availablePracticeAction(goal);
+    if (!action) {
+      sayUnavailable(goal, understood);
+      return;
+    }
+    switch (action.kind) {
+      case "open":
+        openMoment(action.position);
+        break;
+      case "navigate":
+        action.run();
+        break;
+    }
+  }
+
+  async function talkToRook(text: string) {
+    practiceRequest.current?.abort();
+    const request = new AbortController();
+    practiceRequest.current = request;
+    setTalking(true);
+    try {
+      const outcome = await routePractice({
+        text,
+        online,
+        routers: async () => {
+          const { device, cloud } = await questionRouters();
+          return { device, cloud: canUse("open-chat") ? cloud : undefined };
+        },
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(12_000)]),
+      });
+      if (request.signal.aborted) return;
+      if (outcome.kind === "act") goTo(outcome.goal, outcome.understood);
+      else if (outcome.kind === "confirm") {
+        if (availablePracticeAction(outcome.goal)) {
+          setTalk({
+            line: {
+              text: `Did you mean: ${outcome.label}?`,
+              understood: outcome.understood,
+            },
+            confirm: outcome,
+          });
+        } else sayUnavailable(outcome.goal, outcome.understood);
+      } else {
+        setTalk({
+          line: {
+            text: "I couldn’t match that to a practice activity or screen I can open.",
+          },
+        });
+      }
+    } finally {
+      if (practiceRequest.current === request) {
+        practiceRequest.current = null;
+        setTalking(false);
+      }
+    }
+  }
+
+  const talkControls: TodayTalk = {
+    mode: online ? "online" : "offline",
+    busy: talking,
+    line: talk.line,
+    confirm: talk.confirm
+      ? {
+          label: talk.confirm.label,
+          onYes: () => {
+            if (talk.confirm) goTo(talk.confirm.goal, talk.confirm.understood);
+          },
+          onNo: () => {
+            setTalk({
+              line: { text: "Tell me in other words, or tap what you'd like." },
+            });
+          },
+        }
+      : undefined,
+    onAsk: (text) => {
+      void talkToRook(text);
+    },
+    onClose: () => {
+      practiceRequest.current?.abort();
+    },
+  };
+  const navigationConversation = companion && (
+    <TodayRookConversation talk={talkControls} />
+  );
+
   const todayState: TodayState = loading
     ? { kind: "loading" }
     : pick.kind === "new" || pick.kind === "returning"
@@ -404,6 +742,7 @@ export function BoardFirstScreens({
             "Is there something here?",
           returning: pick.kind === "returning",
           origin: "game",
+          calculate: todayMoment?.calculate === true,
         }
       : pick.kind === "similar"
         ? {
@@ -429,7 +768,10 @@ export function BoardFirstScreens({
           ? todayMoment
           : momentFromGame(target, units)
         : momentFromPuzzle(target, units, label ?? PUZZLE_LABEL);
-    if (!spec) return;
+    if (spec) openMoment(spec);
+  }
+
+  function openMoment(spec: MomentSpec) {
     setMoment(spec);
     navigate("moment", momentPath(spec.id));
   }
@@ -499,13 +841,21 @@ export function BoardFirstScreens({
   const opening = useOpeningReview(openingGame);
   const dangers = active?.danger?.facts;
 
-  function playToday() {
-    if (pick.kind === "new" || pick.kind === "returning") open(pick.moment);
-    else if (pick.kind === "similar") {
+  function todayPosition(): MomentSpec | undefined {
+    if (pick.kind === "new" || pick.kind === "returning")
+      return todayMoment ?? momentFromGame(pick.moment, units);
+    if (pick.kind === "similar") {
       const puzzle = pack.puzzles.find(({ id }) => id === pick.puzzleId);
-      if (puzzle) open(puzzle);
-    } else if (pick.kind === "warm-up" && warmUp)
-      open(warmUp, "Warm-up position");
+      return puzzle && momentFromPuzzle(puzzle, units, PUZZLE_LABEL);
+    }
+    if (pick.kind === "warm-up" && warmUp)
+      return momentFromPuzzle(warmUp, units, "Warm-up position");
+    return undefined;
+  }
+
+  function playToday() {
+    const position = todayPosition();
+    if (position) openMoment(position);
   }
 
   function lookAt(source: MomentAttemptRecord["source"]) {
@@ -536,11 +886,7 @@ export function BoardFirstScreens({
       kind: "tabs",
       current,
       todayWaiting: pick.kind === "new" || pick.kind === "returning",
-      onNavigate: (tab: TabId) => {
-        if (tab === "play") onPlay();
-        else if (tab === "games") onGames();
-        else navigate(tab);
-      },
+      onNavigate: navigateTab,
       start: (
         <>
           {!loading && <StreakChip days={progress.streak.current} />}
@@ -619,16 +965,57 @@ export function BoardFirstScreens({
             }
             analyzePosition={analyzePosition}
             explainWhy={explainWhyOnline}
+            answerOpen={canUse("open-chat") ? answerOpenOnline : undefined}
+            models={{
+              nano: nanoReady,
+              flash: online && canUse("open-chat") ? "ready" : "offline",
+            }}
+            askFlash={async (question, signal) => {
+              const { cloud } = await questionRouters();
+              return routeQuestion({
+                ...question,
+                learnerPlayed: active.playedInGame?.san,
+                online,
+                cloud,
+                device: undefined,
+                signal,
+              });
+            }}
             assessPosition={readBar}
             readDanger={
-              dangers && nanoReady
-                ? async (text, signal) =>
-                    readDanger({
+              dangers && (nanoReady || (online && canUse("open-chat")))
+                ? async (text, signal, coaching) => {
+                    const { device, cloud } = await questionRouters();
+                    const context = {
                       text,
                       facts: dangers,
-                      router: (await questionRouters()).device,
-                      signal,
-                    })
+                      coaching,
+                      signal: AbortSignal.any([
+                        signal,
+                        AbortSignal.timeout(18_000),
+                      ]),
+                    };
+                    const local = await readDanger({
+                      ...context,
+                      router: nanoReady ? device : undefined,
+                    });
+                    if (
+                      !online ||
+                      !canUse("open-chat") ||
+                      context.signal.aborted ||
+                      (local.kind === "read" && local.factId !== undefined) ||
+                      local.kind === "request-hint" ||
+                      local.kind === "request-explanation"
+                    )
+                      return local;
+                    const onlineReading = await readDanger({
+                      ...context,
+                      router: cloud,
+                    });
+                    return onlineReading.kind === "unrouted"
+                      ? local
+                      : onlineReading;
+                  }
                 : undefined
             }
             pickHint={
@@ -642,6 +1029,8 @@ export function BoardFirstScreens({
                     })
                 : undefined
             }
+            // Offline with no on-device model, a request only waits.
+            splitLine={online || nanoReady ? lineSplitter : undefined}
             routeVoice={async (context, signal) => {
               const cancelled = () => signal.aborted;
               const { device, cloud } = await questionRouters();
@@ -654,7 +1043,7 @@ export function BoardFirstScreens({
             }}
             askRook={async (question, signal) => {
               const available = await questionRouters();
-              return routeQuestion({
+              return routeNanoFirst({
                 ...question,
                 learnerPlayed: active.playedInGame?.san,
                 online,
@@ -706,7 +1095,7 @@ export function BoardFirstScreens({
         : tabs(view === "sky" ? "sky" : undefined);
     return (
       <AppShell mode={mode}>
-        <LoadingState>
+        <LoadingState shape={view === "sky" ? "sky" : "page"}>
           {view === "sky"
             ? "Opening your sky…"
             : view === "profile"
@@ -735,11 +1124,9 @@ export function BoardFirstScreens({
           ideas={progress.ideas}
           unitTitles={unitTitles}
           totalUnits={unitTitles.size}
-          rookLine={
-            fresh
-              ? `You found a ${(unitTitles.get(fresh) ?? "new idea").toLowerCase()} in your own game. Next time it shows up, you'll know what to look for.`
-              : "Every position you look at makes the next one easier to see."
-          }
+          rookLine={recapRookLine(
+            fresh ? (unitTitles.get(fresh) ?? "a new idea") : undefined,
+          )}
           onPlayGame={onPlay}
           onNextMoment={() => {
             navigate("today");
@@ -748,6 +1135,7 @@ export function BoardFirstScreens({
             navigate("sky");
           }}
         />
+        {navigationConversation}
       </AppShell>
     );
   }
@@ -768,6 +1156,9 @@ export function BoardFirstScreens({
           stages={skyStages}
           stars={progress.stars}
           newestStar={progress.newestStar}
+          soundHistoryKey={
+            loading ? undefined : history.key("chesscue-heard-sky-milestones")
+          }
           history={(unitId) => unitHistory(input, unitId)}
           onLook={lookAt}
           gameReview={gameReview}
@@ -775,12 +1166,18 @@ export function BoardFirstScreens({
             followUp ? { kind: "puzzle", puzzleId: followUp.id } : undefined
           }
         />
+        {navigationConversation}
       </AppShell>
     );
   }
 
   if (view === "review-home")
-    return <AppShell mode={tabs("games")}>{reviewHome}</AppShell>;
+    return (
+      <AppShell mode={tabs("games")}>
+        {reviewHome}
+        {navigationConversation}
+      </AppShell>
+    );
 
   if (view === "profile")
     return (
@@ -816,12 +1213,9 @@ export function BoardFirstScreens({
           onImportFrom={(site) => {
             onImportFrom(site === "Lichess" ? "lichess" : "chesscom");
           }}
-          geminiKey={{
-            lastFour: geminiKey?.slice(-4),
-            onSave: saveCheckedGeminiKey,
-            onRemove: forgetGeminiKey,
-          }}
+          thinking={{ online, nano: nanoStatus, cloud: cloudConfigured }}
         />
+        {navigationConversation}
       </AppShell>
     );
 
@@ -842,6 +1236,7 @@ export function BoardFirstScreens({
           const puzzle = pack.puzzles.find((entry) => entry.id === id);
           if (puzzle) open(puzzle);
         }}
+        talk={talkControls}
       />
     </AppShell>
   );

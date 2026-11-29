@@ -143,7 +143,7 @@ it("asks what is in trouble with only the last move marked", () => {
   // Without a model on the device, the ask bar keeps its usual prompt.
   expect(screen.getByRole("textbox", { name: "Ask Rook" })).toHaveAttribute(
     "placeholder",
-    "Tap a chip, or type and I'll check",
+    "Type and I'll check…",
   );
 });
 

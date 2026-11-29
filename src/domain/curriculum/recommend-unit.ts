@@ -7,6 +7,7 @@ import { confidentUnit } from "./unit-classifier";
 import { MINIMUM_BOARD_UNIT_PROBABILITY } from "./board-unit-model";
 import type { PracticeExercise } from "../transfer/types";
 import type { ObservedMove, VerifiedGameDrill } from "./game-drill";
+import { readingMemo } from "../shared/reading-memo";
 
 const unitForTheme: Record<LearningTheme, string> = {
   "hanging-piece": "count-captures",
@@ -19,7 +20,25 @@ const unitForTheme: Record<LearningTheme, string> = {
   other: "calculate-replies",
 };
 
+// Asked for every moment on each refresh of Today, Sky and Profile; the
+// answer depends only on the drill, which never changes once analysed.
+// Primed by the snapshot worker.
+export const unitMemo = readingMemo<string>(8_192);
+
 export function unitForDrill(drill: VerifiedGameDrill): string {
+  const key = JSON.stringify([
+    drill.exercise.fen,
+    drill.exercise.verification.principalVariation,
+    drill.exercise.theme,
+    drill.backRank,
+    drill.mateInOne,
+    drill.predictedUnit?.unitId,
+    drill.predictedUnit?.probability,
+  ]);
+  return unitMemo.read(key, () => readUnitForDrill(drill));
+}
+
+function readUnitForDrill(drill: VerifiedGameDrill): string {
   if (drill.backRank) return "mating-patterns";
   if (drill.mateInOne) return "simple-mates";
   const fallback = unitForExercise(drill.exercise);

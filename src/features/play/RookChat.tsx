@@ -53,6 +53,7 @@ export function RookChat({
   moments,
   scope,
   inline,
+  embedded = false,
   boardFeedback,
   conversationOpen,
   onConversationOpen,
@@ -64,6 +65,7 @@ export function RookChat({
   readonly moments: readonly CoachMoment[];
   readonly scope: string;
   readonly inline: boolean;
+  readonly embedded?: boolean;
   readonly boardFeedback?: ReactNode;
   readonly conversationOpen: boolean;
   readonly onConversationOpen: () => void;
@@ -186,6 +188,10 @@ export function RookChat({
     setMessage(text);
     void sendText(text, voicePly.current);
   });
+  const stopVoice = voice.cancel;
+  useEffect(() => {
+    if (embedded && !conversationOpen) stopVoice();
+  }, [conversationOpen, embedded, stopVoice]);
 
   const entries = [
     ...moments.map((moment) => ({
@@ -330,7 +336,7 @@ export function RookChat({
   );
   return (
     <>
-      {!inline && (
+      {!inline && !embedded && (
         <RookChatHeader>
           <button
             className="rook-chat__icon"
@@ -404,7 +410,7 @@ export function RookChat({
       {!inline && composer}
       {(notice || saving) && (
         <p className="rook-chat__status" aria-live="polite">
-          {saving ? <LoadingText>Rook is thinking…</LoadingText> : notice}
+          {saving ? <LoadingText rook>Rook is thinking…</LoadingText> : notice}
         </p>
       )}
       {inline ? (

@@ -1,8 +1,25 @@
-import { SQUARES } from "chess.js";
-import { useEffect, useMemo, useState } from "react";
+import { Chess, SQUARES, type Square } from "chess.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import type {
+  CompareReviewMoves,
+  ReviewMoveComparison,
+  SelectComparisonTeaching,
+} from "../../application/analyze-game/compare-review-moves";
+import { reviewRepetitionCount } from "../../domain/analysis/review-repetition";
 import { buildGameReplay } from "../../domain/analysis/replay-game";
 import type { BoardArrow } from "../../domain/analysis/board-move-cues";
+import {
+  answerReviewQuestion,
+  checkReviewQuestion,
+  REVIEW_QUESTION_FALLBACK,
+  type InterpretReviewQuestion,
+  reviewMove,
+  reviewVariation,
+  sideName,
+  type ReviewQuestionState,
+  type ReviewQuestionContext,
+} from "../../domain/analysis/review-question";
 import { barReading } from "../../domain/game/eval-bar";
 import type { GameRecord } from "../../domain/game/types";
 import {
@@ -11,8 +28,16 @@ import {
   type WatchMarker,
 } from "../../domain/session/game-watch";
 import { LoadingText } from "../../shared/loading/LoadingState";
+import { AskBar } from "../../shared/rook/AskBar";
+import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
+import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { RookCompanionPanel } from "../../shared/rook/RookCompanion";
+import {
+  rookQuestion,
+  useRookCompanion,
+} from "../../shared/rook/rook-companion-state";
 import { Button, Pill, StatRow, StatTile } from "../../shared/ui/primitives";
 import { ChessBoard } from "../board/ChessBoard";
 import "./game-watch.css";
@@ -66,6 +91,9 @@ export function GameWatchScreen({
   evaluations,
   resume,
   onTry,
+  interpretQuestion,
+  compareMoves,
+  selectComparisonTeaching,
   onAnalyze,
 }: {
   readonly game: GameRecord;
@@ -76,10 +104,14 @@ export function GameWatchScreen({
   readonly markers: WatchMarkers;
   readonly evaluations: WatchEvaluations;
   readonly resume?: WatchResume | undefined;
+  readonly interpretQuestion?: InterpretReviewQuestion | undefined;
+  readonly compareMoves?: CompareReviewMoves | undefined;
+  readonly selectComparisonTeaching?: SelectComparisonTeaching | undefined;
   readonly onTry: (ply: number) => void;
   // Opens the next-move tool on the position shown.
   readonly onAnalyze?: (fen: string, ply: number) => void;
 }) {
+  const companion = useRookCompanion();
   const replay = useMemo(() => buildGameReplay(game), [game]);
   const total = game.moves.length;
   const found = useMemo(
@@ -105,6 +137,34 @@ export function GameWatchScreen({
   const stopAfter = (ply: number, seen: ReadonlySet<number>) =>
     found.find((marker) => marker.ply - 1 === ply && !seen.has(marker.ply));
 
+  const [discussion, setDiscussion] = useState<{
+    readonly position: ReviewQuestionState;
+    readonly question?: string | undefined;
+    readonly understood?: string | undefined;
+    readonly comparison?: ReviewMoveComparison | undefined;
+    readonly comparisonOrigin?:
+      | {
+          readonly position: ReviewQuestionState;
+          readonly question: string;
+        }
+      | undefined;
+    readonly comparisonStep?:
+      | {
+          readonly side: "played" | "alternative";
+          readonly ply: number;
+        }
+      | undefined;
+  }>();
+  const request = useRef<AbortController | undefined>(undefined);
+  const [readingQuestion, setReadingQuestion] = useState(false);
+
+  useEffect(
+    () => () => {
+      request.current?.abort();
+    },
+    [],
+  );
+
   useEffect(() => {
     if (playback.kind !== "playing") return;
     const timer = window.setTimeout(() => {
@@ -126,6 +186,7 @@ export function GameWatchScreen({
   }, [playback, speed, passed, found, total]);
 
   if (!replay.ok) return <p role="alert">{replay.message}</p>;
+  const { frames } = replay;
 
   const ply =
     playback.kind === "ended"
@@ -133,7 +194,30 @@ export function GameWatchScreen({
       : playback.kind === "stopped"
         ? playback.marker.ply - 1
         : playback.ply;
-  const frame = replay.frames[ply];
+  const frame = frames[ply];
+  const previousFrame = frames[ply - 1];
+  const canAsk = frame && playback.kind === "paused";
+  const position = canAsk
+    ? (discussion?.position ?? { fen: frame.fen })
+    : undefined;
+  const chess = position ? new Chess(position.fen) : undefined;
+  const viewer =
+    game.playerColor === "white"
+      ? "w"
+      : game.playerColor === "black"
+        ? "b"
+        : undefined;
+  const legal =
+    chess && position?.selected
+      ? chess.moves({ square: position.selected, verbose: true })
+      : [];
+  const marks = position?.showEvidence ? position.evidence : undefined;
+  const variation = position?.move;
+  const showWhy = position?.evidence !== undefined && !position.showEvidence;
+  const comparison = discussion?.comparison;
+  const comparisonStep = discussion?.comparisonStep;
+  const canReset =
+    variation !== undefined || marks !== undefined || comparison !== undefined;
   const wins = found.filter(({ kind }) => kind === "win");
   const misses = found.filter(({ kind }) => kind === "miss");
   const counts =
@@ -143,14 +227,353 @@ export function GameWatchScreen({
         ? "Finding your moments…"
         : "Moments unavailable";
 
+  function cancelQuestion() {
+    request.current?.abort();
+    request.current = undefined;
+    setReadingQuestion(false);
+  }
+
+  function updateDiscussion(next?: ReviewQuestionState) {
+    cancelQuestion();
+    setDiscussion((current) =>
+      next === undefined
+        ? undefined
+        : current?.position.fen === next.fen &&
+            current.position.answer === next.answer
+          ? { ...current, position: next }
+          : { position: next },
+    );
+  }
+
+  function displayAnswer(
+    next: ReviewQuestionState,
+    question: string,
+    understood?: string,
+  ) {
+    setDiscussion((current) => {
+      const samePosition =
+        current?.position.fen === next.fen &&
+        current.position.previewMoves === next.previewMoves;
+      return {
+        ...(samePosition ? current : undefined),
+        position: next,
+        question,
+        understood,
+      };
+    });
+  }
+
+  function returnToComparison() {
+    const origin = discussion?.comparisonOrigin;
+    if (!comparison || !origin) return;
+    cancelQuestion();
+    setDiscussion({
+      ...discussion,
+      comparisonStep: undefined,
+      position: {
+        ...origin.position,
+        concept: undefined,
+        answer: comparison.summary,
+        evidence: undefined,
+        showEvidence: false,
+      },
+      question: origin.question,
+      understood: "Gemini Flash understood",
+    });
+  }
+
+  async function askQuestion(
+    input: string,
+    source: ReviewQuestionContext["source"],
+  ) {
+    if (!frame || !position || !chess) return;
+    cancelQuestion();
+    const text = input.slice(0, 500);
+    if (
+      comparisonStep &&
+      /^(?:back to (?:the )?comparison)[.!?]?$/i.test(text.trim())
+    ) {
+      returnToComparison();
+      return;
+    }
+    const local = answerReviewQuestion(position, frame.fen, text, viewer);
+    const fallback = local ?? {
+      ...position,
+      answer: REVIEW_QUESTION_FALLBACK,
+      evidence: undefined,
+      showEvidence: false,
+    };
+    if (
+      (local && (!local.awaitingPin || !position.pinSubject)) ||
+      !navigator.onLine ||
+      !interpretQuestion
+    ) {
+      displayAnswer(fallback, text);
+      return;
+    }
+
+    const pending = new AbortController();
+    const signal = AbortSignal.any([
+      pending.signal,
+      AbortSignal.timeout(20_000),
+    ]);
+    request.current = pending;
+    const isCurrent = () =>
+      !pending.signal.aborted && request.current === pending;
+    setReadingQuestion(true);
+    const recordedMove =
+      frame.lastMoveUci && previousFrame
+        ? { fenBefore: previousFrame.fen, uci: frame.lastMoveUci }
+        : undefined;
+    const move = reviewMove(position, recordedMove);
+    const shownMoves = compareMoves ? chess.moves({ verbose: true }) : [];
+    const comparisonMoves =
+      move && compareMoves
+        ? new Chess(move.before)
+            .moves({ verbose: true })
+            .map(({ lan, san }) => ({ uci: lan, san }))
+        : undefined;
+    const action = await interpretQuestion(
+      {
+        text,
+        source,
+        fen: position.fen,
+        sideToMove: sideName(chess.turn()),
+        playerSide: viewer ? sideName(viewer) : undefined,
+        branch: position.move ? "preview" : "replay",
+        replayPly: ply,
+        lastMoveSan: move?.san,
+        comparisonMoves,
+        shownMoves: shownMoves.map(({ lan, san }) => ({ uci: lan, san })),
+        selectedSquare: position.selected,
+        referencedPinSubject: position.pinSubject,
+        referencedConcept: position.concept,
+        comparisonSteps: comparison
+          ? (["played", "alternative"] as const).flatMap((branch) =>
+              comparison[branch].frames.map(({ caption, moveUci }, index) => ({
+                branch,
+                step: index + 1,
+                san: comparison[branch].moves[index]?.san ?? moveUci,
+                caption,
+              })),
+            )
+          : undefined,
+        previousTurn:
+          discussion?.question && position.answer
+            ? { text: discussion.question, answer: position.answer }
+            : undefined,
+      },
+      signal,
+    ).catch(() => undefined);
+    if (!isCurrent()) return;
+    if (action?.action === "show-comparison-step") {
+      if (!showComparison(action.branch, action.step - 1, text)) {
+        cancelQuestion();
+        setDiscussion({
+          ...discussion,
+          position: {
+            ...position,
+            answer: comparison
+              ? "Choose either checked line below and step through it with me."
+              : REVIEW_QUESTION_FALLBACK,
+          },
+          question: text,
+          understood: undefined,
+        });
+      }
+      return;
+    }
+
+    if (action?.action === "inspect-repetition") {
+      const count = reviewRepetitionCount(
+        frames,
+        ply,
+        position.fen,
+        position.previewMoves ?? [],
+      );
+      cancelQuestion();
+      setDiscussion({
+        ...discussion,
+        position: {
+          ...position,
+          concept: undefined,
+          answer:
+            count === undefined
+              ? "I couldn't check the move history for this position."
+              : `This position has occurred ${String(count)} ${count === 1 ? "time" : "times"} in this line.${
+                  count >= 3 ? " That reaches threefold repetition." : ""
+                }`,
+        },
+        question: text,
+        understood: count === undefined ? undefined : "Gemini Flash understood",
+      });
+      return;
+    }
+
+    const compares =
+      action?.action === "compare-move" ||
+      action?.action === "compare-position";
+    const first =
+      action?.action === "compare-position"
+        ? shownMoves.find(({ lan }) => lan === action.firstUci)
+        : move;
+    const second =
+      action?.action === "compare-position"
+        ? action.secondUci
+        : action?.action === "compare-move"
+          ? action.alternativeUci
+          : undefined;
+    const compared =
+      !signal.aborted && compares && first
+        ? await compareMoves?.(first, second, signal).catch(() => undefined)
+        : undefined;
+    if (!isCurrent()) return;
+
+    const preferredLine = compares ? action.preferredLine : undefined;
+    const preferredTeaching = compared?.teachingOptions.find(
+      (option) =>
+        option.branch === preferredLine &&
+        (option.branch === "played" || second !== undefined),
+    );
+    const focus =
+      !preferredTeaching &&
+      compared &&
+      compared.teachingOptions.length > 1 &&
+      !signal.aborted
+        ? await selectComparisonTeaching?.(
+            text,
+            compared.teachingOptions,
+            signal,
+          ).catch(() => undefined)
+        : undefined;
+    if (!isCurrent()) return;
+    const teaching =
+      preferredTeaching ??
+      compared?.teachingOptions.find((option) => option.focus === focus);
+    const taught =
+      compared && teaching
+        ? { ...compared, summary: teaching.explanation }
+        : compared;
+    request.current = undefined;
+    setReadingQuestion(false);
+
+    if (compares) {
+      setDiscussion({
+        position: {
+          ...position,
+          concept: undefined,
+          answer:
+            taught?.summary ??
+            "I couldn’t verify both moves from the same position. The replay is ready to continue.",
+          evidence: undefined,
+          showEvidence: false,
+        },
+        question: text,
+        comparison: taught,
+        comparisonOrigin: compared ? { position, question: text } : undefined,
+        understood: compared ? "Gemini Flash understood" : undefined,
+      });
+      return;
+    }
+
+    const checked =
+      action && checkReviewQuestion(position, action, recordedMove);
+    displayAnswer(
+      checked ?? fallback,
+      text,
+      checked ? "Gemini Flash understood" : undefined,
+    );
+  }
+
+  function showComparison(
+    side: "played" | "alternative",
+    ply: number,
+    question?: string,
+  ) {
+    if (!position || !discussion || !comparison) return false;
+    const frame = comparison[side].frames[ply];
+    const move = comparison[side].moves[ply];
+    if (!frame || !move) return false;
+
+    const origin = discussion.comparisonOrigin?.position;
+    const history = origin?.previewMoves ?? [];
+    const first = comparison[side].moves[0];
+    const prefixLength =
+      origin?.fen === first?.before
+        ? history.length
+        : history.findIndex((step) => step.before === first?.before);
+    const previewMoves = [
+      ...history.slice(0, Math.max(0, prefixLength)),
+      ...comparison[side].moves.slice(0, ply),
+    ];
+    cancelQuestion();
+    setDiscussion({
+      ...discussion,
+      ...(question ? { question, understood: "Gemini Flash understood" } : {}),
+      comparisonStep: { side, ply },
+      position: {
+        ...reviewVariation({ fen: move.before, previewMoves }, move),
+        answer: frame.caption,
+        evidence: {
+          squares: frame.outlines.map(({ square }) => square),
+          arrows: frame.arrows,
+        },
+      },
+    });
+    return true;
+  }
+
+  function selectBoardSquare(target: Square) {
+    if (!position || !chess || !frame) return;
+    const piece = chess.get(target);
+    if (
+      position.awaitingPin &&
+      piece &&
+      piece.type !== "k" &&
+      (position.awaitingPin.piece === undefined ||
+        position.awaitingPin.piece === piece.type)
+    ) {
+      updateDiscussion(
+        answerReviewQuestion(
+          { ...position, selected: target },
+          frame.fen,
+          target,
+          viewer,
+        ),
+      );
+      return;
+    }
+    const moves = legal.filter(({ to }) => to === target);
+    const [move] = moves;
+    if (move && moves.length === 1) {
+      updateDiscussion(reviewVariation(position, move));
+    } else if (moves.length > 1) {
+      updateDiscussion({
+        ...position,
+        answer: "Name which piece to promote to, for example e8=Q.",
+      });
+    } else {
+      updateDiscussion({
+        ...position,
+        selected:
+          chess.get(target) && position.selected !== target
+            ? target
+            : undefined,
+      });
+    }
+  }
+
   function stopAt(marker: WatchMarker) {
+    updateDiscussion(undefined);
     setPlayback({ kind: "stopped", marker });
   }
   function keepWatching(marker: WatchMarker) {
+    updateDiscussion(undefined);
     setPassed((seen) => new Set([...seen, marker.ply]));
     setPlayback({ kind: "playing", ply: marker.ply - 1 });
   }
   function restart() {
+    updateDiscussion(undefined);
     setPassed(new Set());
     const marker = stopAfter(0, new Set());
     setPlayback(
@@ -188,7 +611,7 @@ export function GameWatchScreen({
           </h2>
           {markers.kind === "checking" ? (
             <p role="status">
-              <LoadingText>Rook is still checking this game</LoadingText>
+              <LoadingText rook>Rook is still checking this game</LoadingText>
             </p>
           ) : found.length === 0 ? (
             <p className="game-watch__quiet">
@@ -234,11 +657,12 @@ export function GameWatchScreen({
     );
 
   const stopped = playback.kind === "stopped" ? playback.marker : undefined;
+  const rookMood = stopped ? (stopped.kind === "win" ? "warm" : "hmm") : "idle";
   const played = game.moves.find((move) => move.ply === ply);
   const evaluation =
     evaluations.kind === "ready" ? evaluations.evaluations[ply] : undefined;
   // The side that made the move shown: the side to move before it.
-  const mover = replay.frames[ply - 1]?.fen.split(" ")[1];
+  const mover = frames[ply - 1]?.fen.split(" ")[1];
   const caption = stopped
     ? watchStop({
         marker: stopped,
@@ -265,24 +689,32 @@ export function GameWatchScreen({
           </small>
         </h1>
         <ChessBoard
-          fen={frame?.fen}
-          label={`${title}, after ${String(ply)} moves`}
+          fen={position?.fen ?? frame?.fen}
+          label={`${title}, after ${String(ply)} moves${chess ? `${variation ? ", preview" : ""}. ${sideName(chess.turn())} to move` : ""}`}
           orientation={game.playerColor ?? "white"}
-          lastMoveUci={frame?.lastMoveUci}
+          lastMoveUci={variation?.lan ?? frame?.lastMoveUci}
+          selectedSquare={position?.selected ?? null}
+          legalTargets={legal.map(({ to }) => to)}
+          onSquareSelect={canAsk ? selectBoardSquare : null}
+          outlines={(marks?.squares ?? []).map((square) => ({
+            square,
+            tone: "coral",
+          }))}
           animateMove
           extraArrows={
-            stopped?.kind === "miss"
+            marks?.arrows ??
+            (stopped?.kind === "miss" && !variation
               ? playedArrow(
                   game.moves.find((move) => move.ply === stopped.ply)?.uci ??
                     "",
                 )
-              : []
+              : [])
           }
           previewTag={
             stopped?.kind === "miss" ? `You played ${stopped.san}` : undefined
           }
           balance={
-            evaluation === undefined
+            variation || evaluation === undefined
               ? "reserved"
               : barReading({ kind: "estimate", whiteCentipawns: evaluation })
           }
@@ -294,14 +726,97 @@ export function GameWatchScreen({
           <span>
             {ply === 0 ? "Start" : `Move ${String(Math.ceil(ply / 2))}`}
           </span>
-          <span>{counts}</span>
+          <span>{variation ? "Preview · not played" : counts}</span>
         </div>
         <RookSays>
-          <RookCharacter
-            mood={stopped ? (stopped.kind === "win" ? "warm" : "hmm") : "idle"}
-          />
-          <RookBubble>{caption}</RookBubble>
+          {!companion && <RookCharacter mood={rookMood} />}
+          <RookBubble
+            understood={readingQuestion ? undefined : discussion?.understood}
+          >
+            {readingQuestion
+              ? "Checking your question…"
+              : (position?.answer ?? caption)}
+          </RookBubble>
         </RookSays>
+        {position && frame && (
+          <>
+            {(showWhy || canReset) && (
+              <div className="game-watch__choices">
+                {showWhy && (
+                  <Pill
+                    onClick={() => {
+                      updateDiscussion({ ...position, showEvidence: true });
+                    }}
+                  >
+                    Show why
+                  </Pill>
+                )}
+                {canReset && (
+                  <Pill
+                    onClick={() => {
+                      updateDiscussion(undefined);
+                    }}
+                  >
+                    ↺ Reset to replay
+                  </Pill>
+                )}
+              </div>
+            )}
+            {comparison && (
+              <div
+                className="game-watch__choices"
+                role="group"
+                aria-label="Compare moves"
+              >
+                <Pill
+                  aria-pressed={comparisonStep?.side === "played"}
+                  onClick={() => {
+                    showComparison("played", 0);
+                  }}
+                >
+                  See {comparison.played.san}
+                </Pill>
+                <Pill
+                  aria-pressed={comparisonStep?.side === "alternative"}
+                  onClick={() => {
+                    showComparison("alternative", 0);
+                  }}
+                >
+                  See {comparison.alternative.san}
+                </Pill>
+                {comparisonStep &&
+                  comparisonStep.ply + 1 <
+                    comparison[comparisonStep.side].frames.length && (
+                    <Pill
+                      onClick={() => {
+                        showComparison(
+                          comparisonStep.side,
+                          comparisonStep.ply + 1,
+                        );
+                      }}
+                    >
+                      Next comparison move
+                    </Pill>
+                  )}
+                {comparisonStep && discussion.comparisonOrigin && (
+                  <Pill onClick={returnToComparison}>Back to comparison</Pill>
+                )}
+              </div>
+            )}
+            <RookCompanionPanel
+              mood={rookMood}
+              prompt={rookQuestion(position.answer ?? caption)}
+              keepMounted={false}
+            >
+              <ReplayAsk
+                key={`${String(ply)}:${position.fen}`}
+                onQuestion={(text, source) => {
+                  void askQuestion(text, source);
+                }}
+              />
+            </RookCompanionPanel>
+          </>
+        )}
         {stopped ? (
           <div
             className="game-watch__choices"
@@ -335,6 +850,7 @@ export function GameWatchScreen({
             <Pill
               aria-label={playback.kind === "playing" ? "Pause" : "Play"}
               onClick={() => {
+                updateDiscussion(undefined);
                 setPlayback(
                   playback.kind === "playing"
                     ? { kind: "paused", ply }
@@ -363,7 +879,7 @@ export function GameWatchScreen({
             </Pill>
           </div>
         )}
-        {playback.kind === "paused" && frame && onAnalyze && (
+        {playback.kind === "paused" && frame && onAnalyze && !variation && (
           <Button
             variant="ghost"
             onClick={() => {
@@ -374,6 +890,38 @@ export function GameWatchScreen({
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+function ReplayAsk({
+  onQuestion,
+}: {
+  readonly onQuestion: (
+    text: string,
+    source: ReviewQuestionContext["source"],
+  ) => void;
+}) {
+  const voice = useRookSpeech((text) => {
+    onQuestion(text, "spoken");
+  });
+  const listening = voice.state.status === "listening";
+  return (
+    <div className="rook-speech-dock">
+      <RookSpeechStatus voice={voice} />
+      <AskBar
+        mode="offline"
+        placeholder="Ask about this position…"
+        onAsk={(text) => {
+          voice.cancel();
+          onQuestion(text, "typed");
+        }}
+        onMic={() => {
+          if (listening) voice.stop();
+          else void voice.start();
+        }}
+        listening={listening}
+      />
     </div>
   );
 }

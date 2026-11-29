@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { LoadingText } from "../../shared/loading/LoadingState";
+import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import { findUnfinishedTutorGame } from "../../application/play-game/play-game";
 import type { GameRepository } from "../../application/ports/game-repository";
 import type { GameId, TutorGameMode } from "../../domain/game/types";
@@ -14,6 +16,7 @@ export function GameModeChoices({
   ready,
   onOpen,
   onNextMove,
+  onBlindfold,
 }: {
   readonly repository: GameRepository;
   readonly activeMode: TutorGameMode;
@@ -22,7 +25,10 @@ export function GameModeChoices({
   readonly onOpen: (mode: TutorGameMode) => void;
   // The next-move tool: any position, outside every game.
   readonly onNextMove?: () => void;
+  // An unrated game with the board covered: say or type each move.
+  readonly onBlindfold?: () => void;
 }) {
+  const companion = useRookCompanion();
   const [resumable, setResumable] = useState<readonly TutorGameMode[]>([]);
 
   useEffect(() => {
@@ -65,7 +71,7 @@ export function GameModeChoices({
         <button
           key={mode}
           type="button"
-          className={`game-mode-choice game-mode-choice--${mode}`}
+          className={`game-mode-choice game-mode-choice--${mode}${companion ? " game-mode-choice--companion" : ""}`}
           aria-labelledby={`mode-${mode}`}
           aria-describedby={`mode-${mode}-description`}
           disabled={!ready}
@@ -73,6 +79,7 @@ export function GameModeChoices({
             onOpen(mode);
           }}
         >
+          {mode === "coached" && !companion && <RookCharacter mood="idle" />}
           <strong id={`mode-${mode}`}>
             {mode === "rated" ? "Rated" : "Coached"}
           </strong>
@@ -90,6 +97,21 @@ export function GameModeChoices({
         <span role="status">
           <LoadingText>Preparing your game…</LoadingText>
         </span>
+      )}
+      {onBlindfold && (
+        <button
+          type="button"
+          className="game-mode-choice game-mode-choice--blindfold"
+          aria-labelledby="mode-blindfold"
+          aria-describedby="mode-blindfold-description"
+          disabled={!ready}
+          onClick={onBlindfold}
+        >
+          <strong id="mode-blindfold">Blindfold</strong>
+          <span className="game-mode-copy" id="mode-blindfold-description">
+            Unrated · Say your moves
+          </span>
+        </button>
       )}
       {onNextMove && (
         <button

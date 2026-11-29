@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openRook } from "./rook-companion";
 
 // The player steps through Rook's lines, asks why not their own try, plays
 // another move at their turn and asks about the frame on the board.
@@ -75,6 +76,7 @@ test("a player steps through the answer, branches with their own move and asks a
   // A typed "why" about a move in the line is answered by code, offline
   // too, and the board stays on the frame.
   await context.setOffline(true);
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await ask.fill("why Kh8?");
   await ask.press("Enter");
@@ -101,6 +103,7 @@ test("a question in words is answered on the step without moving the board", asy
   const queen = square(page, "White queen on g7");
   await expect(queen).toBeVisible();
 
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await ask.fill("why would queen take");
   await ask.press("Enter");
@@ -143,6 +146,7 @@ for (const offline of [false, true])
           els.map((e) => e.getAttribute("aria-label")).join("|"),
         );
     const board = await cells();
+    await openRook(page);
     const ask = page.getByRole("textbox", { name: "Ask Rook" });
     for (const q of [
       "why did you take my pawn",
@@ -172,6 +176,7 @@ test("a new question clears the choices left by the last one", async ({
   ).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Show me" }).click();
   await page.getByRole("button", { name: "Next step" }).click();
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await ask.fill("why did the queen move");
   await ask.press("Enter");
@@ -195,6 +200,7 @@ test("a what-if in words shows the options on the board, then plays the one pick
   ).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Show me" }).click();
   await page.getByRole("button", { name: "Next step" }).click();
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await ask.fill("what if queen moves next to king");
   await ask.press("Enter");
@@ -253,6 +259,7 @@ test("a reply to Which move? picks the option it names", async ({ page }) => {
     await expect(
       page.getByRole("heading", { name: /White to move/ }),
     ).toBeVisible({ timeout: 30_000 });
+    await openRook(page);
     await ask.fill("why not take the pawn");
     await ask.press("Enter");
     await expect(

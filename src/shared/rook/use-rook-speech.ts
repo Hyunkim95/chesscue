@@ -16,6 +16,8 @@ interface RookRecognition {
   processLocally?: boolean;
   onstart: (() => void) | null;
   onaudiostart: (() => void) | null;
+  onsoundstart: (() => void) | null;
+  onsoundend: (() => void) | null;
   onresult: ((event: { results: ArrayLike<SpeechResult> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -30,14 +32,12 @@ interface RecognitionConstructor {
 }
 type SpeechState =
   | {
-      readonly status:
-        | "idle"
-        | "silent"
-        | "starting"
-        | "finishing"
-        | "installing";
+      readonly status: "idle" | "silent" | "starting" | "installing";
     }
-  | { readonly status: "listening"; readonly text: string }
+  | {
+      readonly status: "listening" | "finishing" | "heard";
+      readonly text: string;
+    }
   | { readonly status: "setup"; readonly download: boolean }
   | { readonly status: "permission" }
   | { readonly status: "ready" }
@@ -104,15 +104,16 @@ async function installOfflineSpeech(
 
 interface SpeechInputOptions {
   readonly useMicrophoneTrack?: boolean;
-  readonly onInputLevel?: (level: number) => void;
   readonly handsFree?: boolean;
 }
 
 export function useRookSpeech(
   onMessage: (text: string) => void,
-  { useMicrophoneTrack, onInputLevel, handsFree }: SpeechInputOptions = {},
+  { useMicrophoneTrack, handsFree }: SpeechInputOptions = {},
 ) {
   const [state, setState] = useState<SpeechState>({ status: "idle" });
+  const [inputLevel, setInputLevel] = useState(0);
+  const heardTimer = useRef<number | undefined>(undefined);
   const request = useRef<AbortController | null>(null);
   const finish = useRef<(() => void) | null>(null);
   const send = useRef(onMessage);
@@ -123,6 +124,8 @@ export function useRookSpeech(
     const leave = () => {
       request.current?.abort();
       request.current = null;
+      window.clearTimeout(heardTimer.current);
+      setInputLevel(0);
       setState({ status: "idle" });
     };
     const hide = () => {
@@ -132,6 +135,7 @@ export function useRookSpeech(
     document.addEventListener("visibilitychange", hide);
     return () => {
       request.current?.abort();
+      window.clearTimeout(heardTimer.current);
       window.removeEventListener("pagehide", leave);
       document.removeEventListener("visibilitychange", hide);
     };
@@ -140,6 +144,8 @@ export function useRookSpeech(
   function cancel() {
     request.current?.abort();
     request.current = null;
+    window.clearTimeout(heardTimer.current);
+    setInputLevel(0);
     setState({ status: "idle" });
   }
 
@@ -154,6 +160,8 @@ export function useRookSpeech(
       return;
     }
     request.current?.abort();
+    window.clearTimeout(heardTimer.current);
+    setInputLevel(0);
     const controller = new AbortController();
     request.current = controller;
     setState({ status: mode === "install" ? "installing" : "starting" });
@@ -162,13 +170,18 @@ export function useRookSpeech(
     let levelTimer: number | undefined;
     let sampledInput = false;
     let peakLevel = 0;
+    let displayedLevel = 0;
+    function showInput(level: number) {
+      if (request.current !== controller || level === displayedLevel) return;
+      displayedLevel = level;
+      setInputLevel(level);
+    }
     function releaseMicrophone() {
       window.clearInterval(levelTimer);
       if (audioContext) {
         void audioContext.close().catch(() => undefined);
         audioContext = undefined;
       }
-      onInputLevel?.(0);
       for (const track of microphone?.getTracks() ?? []) track.stop();
       microphone = undefined;
     }
@@ -182,6 +195,7 @@ export function useRookSpeech(
       request.current = null;
       finish.current = null;
       releaseMicrophone();
+      setInputLevel(0);
       setState(next);
       return true;
     }
@@ -268,31 +282,35 @@ export function useRookSpeech(
           });
           return;
         }
-        if (onInputLevel) {
-          try {
-            audioContext = new AudioContext();
-            const analyser = audioContext.createAnalyser();
-            analyser.fftSize = 256;
-            audioContext.createMediaStreamSource(microphone).connect(analyser);
-            const samples = new Float32Array(analyser.fftSize);
-            void audioContext.resume().catch(() => undefined);
-            levelTimer = window.setInterval(() => {
-              if (audioContext?.state !== "running") return;
-              analyser.getFloatTimeDomainData(samples);
-              sampledInput = true;
-              const energy = samples.reduce(
-                (sum, value) => sum + value * value,
-                0,
-              );
-              const level = Math.min(1, 4 * Math.sqrt(energy / samples.length));
-              peakLevel = Math.max(peakLevel, level);
-              onInputLevel(level);
-            }, 50);
-          } catch {
-            // Speech recognition can continue if the meter is unavailable.
-          }
+        try {
+          audioContext = new AudioContext();
+          const analyser = audioContext.createAnalyser();
+          analyser.fftSize = 256;
+          audioContext.createMediaStreamSource(microphone).connect(analyser);
+          const samples = new Float32Array(analyser.fftSize);
+          void audioContext.resume().catch(() => undefined);
+          levelTimer = window.setInterval(() => {
+            if (audioContext?.state !== "running") return;
+            analyser.getFloatTimeDomainData(samples);
+            sampledInput = true;
+            const energy = samples.reduce(
+              (sum, value) => sum + value * value,
+              0,
+            );
+            const level = Math.min(1, 4 * Math.sqrt(energy / samples.length));
+            peakLevel = Math.max(peakLevel, level);
+            showInput(level < 0.025 ? 0 : Math.ceil(level * 5));
+          }, 80);
+        } catch {
+          // Dictation can continue when Web Audio is unavailable.
         }
       }
+      recognition.onsoundstart = () => {
+        if (!sampledInput) showInput(3);
+      };
+      recognition.onsoundend = () => {
+        if (!sampledInput) showInput(0);
+      };
       if ("processLocally" in recognition)
         recognition.processLocally = mode === "local";
       recognition.lang = language;
@@ -324,7 +342,7 @@ export function useRookSpeech(
           message: sampledInput
             ? "The mic picked up sound, but speech recognition returned no words."
             : "Speech recognition ended without a transcript.",
-          ...(useMicrophoneTrack && mode === "local" && { onlineRetry: true }),
+          ...(needsTrack && mode === "local" && { onlineRetry: true }),
         });
       }
 
@@ -332,7 +350,14 @@ export function useRookSpeech(
         clearTimers();
         const message = handsFree ? finalTranscript : transcript;
         if (message) {
-          if (done({ status: "idle" })) send.current(message);
+          if (done({ status: "heard", text: message })) {
+            heardTimer.current = window.setTimeout(() => {
+              setState((previous) =>
+                previous.status === "heard" ? { status: "idle" } : previous,
+              );
+            }, 2_000);
+            send.current(message);
+          }
         } else {
           noTranscript();
         }
@@ -392,7 +417,7 @@ export function useRookSpeech(
       };
       finish.current = () => {
         if (request.current !== controller || endTimer !== undefined) return;
-        setState({ status: "finishing" });
+        setState({ status: "finishing", text: finalTranscript || transcript });
         endTimer = window.setTimeout(() => {
           complete();
           recognition.abort();
@@ -446,6 +471,7 @@ export function useRookSpeech(
 
   return {
     state,
+    inputLevel,
     start,
     cancel,
     stop: () => {

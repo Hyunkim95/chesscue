@@ -8,7 +8,7 @@ import {
 import { archiveExercise } from "../../domain/material/archive-exercise";
 import type { VerifiedTransferExercise } from "../../domain/transfer/types";
 import { createStudyAI } from "./study-gemini";
-import { playerGemini } from "./player-gemini";
+import { cloudGemini } from "./cloud-gemini";
 import { reflectionSchema } from "../../domain/material/reflection";
 import {
   getAI,
@@ -141,8 +141,8 @@ export async function draftCloudFollowUp(
       checkedLine: verification.principalVariation,
     }),
   );
-  // Cloud runs on the player's own key (owner decision, 28 November 2026).
-  const model = playerGemini({
+  // Cloud runs through Firebase AI Logic (owner decision, 28 November 2026).
+  const model = cloudGemini({
     model: "gemini-3.5-flash-lite",
     system: "Return only JSON.",
     schema: {
@@ -156,7 +156,9 @@ export async function draftCloudFollowUp(
     timeoutMs: 20_000,
   });
   if (!model)
-    throw new Error("Add your Gemini key to draft a cloud follow-up.");
+    throw new Error(
+      "Cloud follow-ups need Firebase AI Logic, which this build does not have.",
+    );
   const prompt = JSON.stringify({
     task: "Prepare a different exercise for the selected skill. Use one of the supplied engine-verified positions. Write a fresh, neutral, open-ended question about the learner’s decision, adapted to their experience. Do not reveal the answer or include chess claims, piece names, notation or numbers. Return the source followUpId and your question.",
     theme: drill.exercise.theme,

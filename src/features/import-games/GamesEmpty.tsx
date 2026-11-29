@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { useRookCompanion } from "../../shared/rook/rook-companion-state";
 import { Button, Pill } from "../../shared/ui/primitives";
 import "./games-states.css";
 
@@ -41,10 +42,11 @@ export function GamesEmpty({
 }
 
 export function GamesEmptyIntro({ action }: { readonly action?: ReactNode }) {
+  const companion = useRookCompanion();
   return (
     <div className="games-empty__hero">
       <RookSays>
-        <RookCharacter mood="idle" />
+        {!companion && <RookCharacter mood="idle" />}
         <RookBubble>
           Bring me <b>one of your games</b> and I&apos;ll find the moments worth
           a second look.

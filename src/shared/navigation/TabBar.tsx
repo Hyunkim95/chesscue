@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import rook from "../../assets/brand/rook.webp";
+import { RookAvatar } from "../rook/RookAvatar";
 import "./tab-bar.css";
 
 export type TabId = "today" | "play" | "sky" | "games";
@@ -78,7 +78,7 @@ export function TabBar({
           }}
         >
           {id === "today" ? (
-            <img className="tab-bar__rook" src={rook} alt="" />
+            <RookAvatar className="tab-bar__rook" />
           ) : (
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               {icons[id]}

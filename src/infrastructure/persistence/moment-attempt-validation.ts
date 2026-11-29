@@ -27,6 +27,13 @@ export const momentAttemptRecordSchema = z
     outcome: z.enum(["spotted", "found-on-retry", "shown"]),
     helped: z.boolean(),
     explorations: z.number().int().nonnegative(),
+    calculation: z
+      .object({
+        line: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).min(1),
+        holds: z.boolean(),
+      })
+      .strict()
+      .optional(),
     completedAt: z.iso.datetime({ offset: true }),
   })
   .strict();
@@ -36,6 +43,10 @@ export function parseMomentAttemptRecord(
 ): MomentAttemptRecord | undefined {
   const parsed = momentAttemptRecordSchema.safeParse(value);
   if (!parsed.success) return undefined;
-  const { unitId, ...rest } = parsed.data;
-  return unitId === undefined ? rest : { ...rest, unitId };
+  const { unitId, calculation, ...rest } = parsed.data;
+  return {
+    ...rest,
+    ...(unitId === undefined ? {} : { unitId }),
+    ...(calculation === undefined ? {} : { calculation }),
+  };
 }

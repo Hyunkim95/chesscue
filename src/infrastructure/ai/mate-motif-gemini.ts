@@ -8,7 +8,7 @@ import {
 } from "firebase/ai";
 import { z } from "zod";
 import { initializeFirebaseClient } from "../firebase/firebase-client";
-import { playerGemini } from "./player-gemini";
+import { cloudGemini } from "./cloud-gemini";
 
 const motifs = ["back-rank", "other", "uncertain"] as const;
 const responseSchema = z.object({ motif: z.enum(motifs) }).strict();
@@ -38,8 +38,8 @@ export async function classifyMateMotif(
   };
   const text =
     route === "cloud"
-      ? // Cloud runs on the player's own key: none means no label.
-        await playerGemini({
+      ? // Without Firebase there is no cloud label.
+        await cloudGemini({
           model: "gemini-3.5-flash-lite",
           system: "Return only JSON.",
           schema: constraint,

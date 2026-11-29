@@ -7,7 +7,8 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PositionInput } from "../../domain/analysis/position-packet";
 
 import { checkTry } from "../../application/run-moment/check-try";
 import type {
@@ -103,11 +104,25 @@ function renderFork(
   {
     online = false,
     explainWhy,
+    answerOpen,
+    models,
+    askFlash,
     routeVoice,
     trackProgress = true,
     onComplete = () => undefined,
   }: {
     readonly online?: boolean;
+    readonly answerOpen?: (
+      question: { readonly text: string } & PositionInput,
+    ) => Promise<string | undefined>;
+    readonly models?: {
+      readonly nano: boolean;
+      readonly flash: "ready" | "offline";
+    };
+    readonly askFlash?: (question: {
+      text: string;
+      fen: string;
+    }) => Promise<QuestionOutcome>;
     readonly trackProgress?: boolean;
     readonly onComplete?: () => void;
     readonly explainWhy?: (input: WhyInput) => Promise<string | undefined>;
@@ -123,6 +138,9 @@ function renderFork(
       moment={FORK}
       online={online}
       explainWhy={explainWhy}
+      answerOpen={answerOpen}
+      models={models}
+      askFlash={askFlash}
       {...(routeVoice ? { routeVoice } : {})}
       checkMove={(uci, signal) =>
         checkTry({ position: FORK, uci, engine, signal })
@@ -206,7 +224,7 @@ const PLAN: MomentSpec = {
   },
 };
 
-it("marks a plan's goal on the board and replays the player's own good move", async () => {
+it("marks a plan's goal on the board and explains Rook's best move after a different good one", async () => {
   // Stockfish rates e4 within the plan tolerance and answers e5.
   const good: AnalysisEngine = {
     ...engine,
@@ -235,18 +253,15 @@ it("marks a plan's goal on the board and replays the player's own good move", as
   // Selecting a piece keeps the goal marked.
   expect(square("Empty e4").className).toContain("outline-jade");
   fireEvent.click(square("Empty e4"));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Why does it work?" }),
-  );
-  // The player's own move and Rook's answer to it, not Rook's main line.
-  // A quiet line is one frame, then Rook's own move.
-  expect(bubble()).toHaveTextContent(
-    "e4 adds control of d5 and f5. No tactic here, just a useful move.",
-  );
-  next();
+  // A different good move solves it; Rook says how it compares with Nf3
+  // and keeps "why" on Nf3 (owner decision, 28 November 2026).
   expect(
-    screen.getByText("Nf3 works too. It also covers d4 and e5."),
+    await screen.findByText(
+      "That works as well as Nf3. Want to see why Nf3 works, or what I could have tried instead? Or tap Done.",
+    ),
   ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
+  expect(bubble()).toHaveTextContent(/^Nf3/);
 });
 
 it("offers Rook's other defence after solving and plays it from the solved position", async () => {
@@ -803,6 +818,7 @@ it("discards a voice decision when the player changes the screen while routing",
   ).toBeNull();
 });
 
+const CHECKED = "Gemini Flash · checked against the board";
 const WHY =
   "Nxg5+ attacks your king and your queen on e6 at once, so after you move the king I take the queen.";
 
@@ -823,10 +839,16 @@ it("says why the move works in the writer's checked words online", async () => {
   await waitFor(() => {
     expect(bubble()).toHaveTextContent(WHY);
   });
+  // The cloud's checked words are labelled; Rook's own captions are not.
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
   // The board still shows the point's frame, stepped one at a time.
   expect(
     screen.getByRole("group", { name: "Step through the line" }),
   ).toHaveTextContent("Step 1 of 3");
+  fireEvent.click(screen.getByRole("button", { name: "Next step" }));
+  expect(screen.queryByText(CHECKED)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Previous step" }));
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
 });
 
 it("swaps in a late why while the opening frame is still shown", async () => {
@@ -839,12 +861,14 @@ it("swaps in a late why while the opening frame is still shown", async () => {
   await solveFork();
   fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
   expect(bubble()).toHaveTextContent(/^Nxg5\+ wins a queen/);
+  expect(screen.queryByText(CHECKED)).toBeNull();
   act(() => {
     answer(WHY);
   });
   await waitFor(() => {
     expect(bubble()).toHaveTextContent(WHY);
   });
+  expect(screen.getByText(CHECKED)).toBeInTheDocument();
 });
 
 it("keeps the code caption when the why is not written", async () => {
@@ -856,6 +880,7 @@ it("keeps the code caption when the why is not written", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(bubble()).toHaveTextContent(/^Nxg5\+ wins a queen/);
+  expect(screen.queryByText(CHECKED)).toBeNull();
 });
 
 it("never asks for a written why offline", async () => {
@@ -865,4 +890,175 @@ it("never asks for a written why offline", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Why does it work?" }));
   expect(bubble()).toHaveTextContent(/^Nxg5\+ wins a queen/);
   expect(explainWhy).not.toHaveBeenCalled();
+});
+
+describe("an open question", () => {
+  const ask = (text: string) => {
+    const input = screen.getByRole("textbox", { name: "Ask Rook" });
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.submit(input);
+  };
+
+  it("is answered by Flash from facts that never name the answer, while solving", async () => {
+    const answerOpen = vi.fn(() =>
+      Promise.resolve(
+        "Nothing of yours is attacked yet, so look at every check first.",
+      ),
+    );
+    renderFork(() => Promise.resolve({ kind: "unrouted" }), {
+      online: true,
+      answerOpen,
+    });
+    ask("What's going on here?");
+    expect(
+      await screen.findByText(
+        "Nothing of yours is attacked yet, so look at every check first.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Gemini Flash · checked against the board/),
+    ).toBeVisible();
+    expect(answerOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "What's going on here?",
+        fen: FORK.fen,
+        learner: "w",
+        goal: "One move here wins material.",
+        hiddenUci: "f3g5",
+      }),
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ["offline", false, () => Promise.resolve("never shown")],
+    ["without an answer", true, () => Promise.resolve(undefined)],
+  ] as const)(
+    "states when guidance is unavailable %s",
+    async (_, online, reply) => {
+      const answerOpen = vi.fn(reply);
+      renderFork(() => Promise.resolve({ kind: "unrouted" }), {
+        online,
+        answerOpen,
+      });
+      ask("What's going on here?");
+      await waitFor(() => {
+        expect(bubble()).toHaveTextContent(
+          online
+            ? "I couldn’t answer that from the checked board facts."
+            : "I can’t answer an open question about this position offline.",
+        );
+      });
+      if (!online) expect(answerOpen).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens the Why does it work? story once the position is shown", async () => {
+    const answerOpen = vi.fn(() => Promise.resolve("never shown"));
+    renderFork(() => Promise.resolve({ kind: "unrouted" }), {
+      online: true,
+      answerOpen,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show me" }));
+    await screen.findByRole("group", { name: "Step through the line" });
+    ask("What's going on here?");
+    await waitFor(() => {
+      expect(
+        screen.getByRole("group", { name: "Step through the line" }),
+      ).toHaveTextContent(/Step 1 of/);
+    });
+    expect(answerOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe("smart routing", () => {
+  const ask = (text: string) => {
+    const input = screen.getByRole("textbox", { name: "Ask Rook" });
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.submit(input);
+  };
+
+  it("says plainly offline that an open question needs internet", async () => {
+    const answerOpen = vi.fn(() => Promise.resolve("never shown"));
+    renderFork(() => Promise.resolve({ kind: "unrouted" }), {
+      online: false,
+      answerOpen,
+      models: { nano: true, flash: "offline" },
+    });
+    ask("What's going on here?");
+    await waitFor(() => {
+      expect(bubble()).toHaveTextContent(
+        "I can’t answer an open question about this position offline.",
+      );
+    });
+    expect(answerOpen).not.toHaveBeenCalled();
+  });
+
+  it("says plainly when no model on hand can read words", async () => {
+    renderFork(() => Promise.resolve({ kind: "unrouted" }), {
+      online: false,
+      models: { nano: false, flash: "offline" },
+    });
+    ask("Can you help me here?");
+    await waitFor(() => {
+      expect(bubble()).toHaveTextContent(
+        "Reading a question in words needs Gemini Nano on this device, or internet.",
+      );
+    });
+  });
+
+  it("offers Ask Flash after Nano reads a question, and re-reads it with Flash", async () => {
+    const askRook = vi.fn(() =>
+      Promise.resolve({
+        kind: "act",
+        action: { kind: "threats" },
+        understood: "Gemini Nano understood · threats",
+      } as const),
+    );
+    const askFlash = vi.fn(() =>
+      Promise.resolve({
+        kind: "act",
+        action: { kind: "checks" },
+        understood: "Gemini Flash understood · checks",
+      } as const),
+    );
+    renderFork(askRook, {
+      online: true,
+      models: { nano: true, flash: "ready" },
+      askFlash,
+    });
+    ask("anything I should watch for");
+    const chip = await screen.findByRole("button", { name: "Ask Flash" });
+    expect(screen.getByText(/Gemini Nano understood · threats/)).toBeVisible();
+    fireEvent.click(chip);
+    await waitFor(() => {
+      expect(askFlash).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "anything I should watch for" }),
+        expect.anything(),
+      );
+    });
+    expect(
+      await screen.findByText(/Gemini Flash understood · checks/),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ask Flash" })).toBeNull();
+  });
+
+  it("never offers Ask Flash offline", async () => {
+    renderFork(
+      () =>
+        Promise.resolve({
+          kind: "act",
+          action: { kind: "threats" },
+          understood: "Gemini Nano understood · threats",
+        } as const),
+      {
+        online: false,
+        models: { nano: true, flash: "offline" },
+        askFlash: vi.fn(),
+      },
+    );
+    ask("anything I should watch for");
+    await screen.findByText(/Gemini Nano understood · threats/);
+    expect(screen.queryByRole("button", { name: "Ask Flash" })).toBeNull();
+  });
 });

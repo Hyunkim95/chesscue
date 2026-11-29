@@ -1,8 +1,21 @@
 # ChessCue
 
-A local-first PWA where complete games shape the curriculum. Stockfish owns chess truth, deterministic playbooks own progression, and Firebase AI Logic hybrid inference personalizes only validated coaching slots.
+**Every miss is a cue.**
 
-## Test locally
+ChessCue turns your completed chess games into practice positions. Import a game, replay what happened, and work through the moments you missed with Rook. It runs in the Chrome side panel and as a web app.
+
+## What you can do
+
+- Import completed games from Lichess, Chess.com, or PGN. Review and replay saved games with on-device Stockfish analysis.
+- Retry a decision, find a threat, or give Rook a full line to check in Calculate. Ask for practice on a specific tactic, such as forks, to open a matching position from your games or the installed puzzle library.
+- Play rated games without assistance, practise a focus against Rook in an unrated game, or play blindfold using text or supported voice input.
+- Open Sky to see the ideas you spotted and played, revisit the game that earned a star, and find what to practise next.
+
+Saved games, on-device analysis, and the installed puzzle library are available offline after setup. Network access is needed for new account imports, cloud explanations, and optional account sync.
+
+## Run locally
+
+Use Node.js 24 or later and pnpm 11 or later.
 
 ```bash
 pnpm install
@@ -11,24 +24,21 @@ pnpm dev --host 127.0.0.1
 
 Open [http://127.0.0.1:5173](http://127.0.0.1:5173).
 
-The current checkpoint supports:
+## Desktop Chrome extension
 
-- complete legal games against Stockfish 19 lite in a Web Worker
-- versioned focus-opening policies that steer early Stockfish replies without forcing learner moves
-- durable local game state and offline PWA startup
-- PGN paste or file import with learner color, validation, and deduplication
-- rewind-style Stockfish review with a direct board retry and optional transfer challenges
-- automatic post-game analysis with durable analysis and review evidence
-- a real profile recomputed from game history, with bounded three-game CPU difficulty changes
-- versioned lesson playbooks that constrain analysis, feedback, and follow-up generation behind the review experience
-- live review coaching through Firebase AI Logic, preferring Gemini Nano on device and falling back to Gemini in the cloud
-- optional Firebase persistence and deployment adapters
+Run `pnpm build:extension`, open `chrome://extensions`, enable Developer mode, and choose **Load unpacked**. Select `extension/dist`. Click the ChessCue toolbar icon to open the side panel.
 
-Without Firebase configuration, ChessCue remains fully playable and uses verified deterministic coaching. A configured deployment requires App Check before hybrid coaching is enabled.
+On a finished Lichess or Chess.com game, **Explore with Rook** opens the game in the side panel. Choose the side to review when prompted. The extension has its own local game history.
 
-## Firebase AI Logic setup
+`pnpm test:extension` builds the extension and runs its browser tests.
 
-ChessCue uses the Firebase Web SDK with `InferenceMode.PREFER_ON_DEVICE`. On supported Chrome desktop installations, coaching runs with Gemini Nano. When the on-device model is unavailable or still downloading, Firebase AI Logic uses the configured Gemini cloud model. The interface displays the inference source after each generated note.
+## How coaching works
+
+Stockfish runs in a Web Worker and chess.js checks legal moves. Deterministic playbooks handle feedback, progression, and difficulty. ChessCue can play and review games using these local paths without Firebase.
+
+When Firebase AI Logic is configured, some requests prefer Gemini Nano on the device for interpreting the player's words, with a cloud route where needed. Deeper explanations use the cloud and are checked against board facts. Local coaching remains available when a model is unavailable or its answer fails validation. See the [AI routing guide](docs/AI_ROUTING.md).
+
+### Firebase AI Logic setup
 
 1. Create or select a Firebase project and register a Web app.
 2. In Firebase AI Logic, choose the Gemini Developer API and complete its guided setup.
@@ -37,9 +47,11 @@ ChessCue uses the Firebase Web SDK with `InferenceMode.PREFER_ON_DEVICE`. On sup
 5. For local development only, set `VITE_FIREBASE_APP_CHECK_DEBUG=true`, load the app, and register the printed debug token in the Firebase console. Never commit the token.
 6. Use Chrome desktop 139 or later with the Prompt API enabled to demonstrate on-device inference.
 
-The first review move is a user gesture that starts on-device model initialization. Generated output is schema-validated against the supplied moves, squares, and numbers. Invalid, unavailable, or timed-out generation falls back to the same deterministic explanation without affecting scoring or progression.
-
 See the [Firebase hybrid Web setup](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started).
+
+### App Check for the judges' extension
+
+Chrome extensions cannot pass the hosted site's reCAPTCHA attestation. A private judges' build can use an approved App Check debug token. Put the UUID in `.env.local` as `CHESSCUE_JUDGES_APP_CHECK_TOKEN`, register it under **Firebase Console → App Check → Apps → web app → Manage debug tokens**, and share that build only with the judges. Keep the token out of Git and revoke it after judging.
 
 ## Verify
 
@@ -77,16 +89,4 @@ Run the two-browser account journey and SLO-007 emulator workload with Java 21 a
 pnpm exec firebase emulators:exec --only auth,firestore --project demo-chesscue-account 'VITE_ACCOUNT_EMULATORS=true pnpm exec playwright test tests/e2e/account'
 ```
 
-## Hackathon coaching baseline
-
-In Practice or Review, try a move. When Stockfish finds a costly mistake, Rook shows what the opponent can do next. Retry the move from the original position, or ask Rook to explain the stronger move. The explanation appears only when the local engine and chess rules support the comparison. After installation this flow works offline. Rated games remain unassisted.
-
-## Desktop Chrome extension
-
-Run `pnpm build:extension`, open `chrome://extensions`, enable Developer mode, and choose **Load unpacked**. Select `extension/dist`. Click the ChessCue toolbar icon to play in the Chrome side panel. On a finished Lichess game, **Practise this game** opens its Stockfish review alongside the game. If you are viewing someone else's game or playing anonymously, choose the side to review. Previously imported games can be reopened from ChessCue offline. The extension has its own local history.
-
-For a hackathon cloud demo, configure the Firebase web variables in `.env.local` and set `VITE_FIREBASE_APP_CHECK_DEBUG=true` before building. In the dedicated demo Chrome profile, open a review, then register the Firebase-generated debug token from the extension page's DevTools console under **Firebase Console → App Check → web app → Manage debug tokens**. Keep the token private and revoke it after filming. Registration is per profile and extension ID. Production attestation for a public store release remains outstanding. In review, try a move and expand **Why this matters** to see the coaching source.
-
 For Google sign-in in the side panel, create a **Chrome Extension** OAuth client in the Google Cloud project that backs Firebase Auth. Use the ChessCue extension ID shown at `chrome://extensions` as its Item ID. Set the resulting client ID in `VITE_CHROME_EXTENSION_GOOGLE_CLIENT_ID`, rebuild and reload ChessCue. The next sign-in from Social uses Chrome’s Google prompt and returns to the current race.
-
-`pnpm test:extension` builds the unpacked extension and tests the Lichess handoff, repeat visits, active-game rejection and offline play using Chromium.

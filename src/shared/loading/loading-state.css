@@ -211,3 +211,10 @@
     animation-duration: 1ms;
   }
 }
+
+.skeleton-screen--sky {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 60vh;
+}

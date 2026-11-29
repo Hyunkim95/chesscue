@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openRook } from "./rook-companion";
 
 // While Rook checks a move, nothing else can start: the chips are dimmed
 // and ignore taps until the answer is in (owner request, 28 November 2026).
@@ -37,6 +38,7 @@ test("Rook's chips cannot be tapped while a typed question is answered", async (
     .getByRole("button");
   await expect(chips.first()).toBeVisible();
   const before = await page.locator(".rook-bubble__text").textContent();
+  await openRook(page);
   const ask = page.getByRole("textbox", { name: "Ask Rook" });
   await ask.fill("is anything of mine in danger here");
   await ask.press("Enter");

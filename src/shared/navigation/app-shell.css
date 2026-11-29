@@ -96,6 +96,24 @@
 /* Board screens: the board, then Rook's column. Stacked up to 960 px, where
    a side column would shrink the board below its phone size; side by side
    above, with the board as large as the screen height allows. */
+.board-focus-heading {
+  margin: 0;
+  font: 600 19px/1.25 var(--ui-font-display);
+}
+
+.board-focus-heading small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ui-color-muted);
+  font: 500 13px var(--ui-font-body);
+}
+
+.board-focus-caption {
+  margin: -4px 0 0;
+  color: var(--ui-color-brass);
+  font: 700 14px/1.35 var(--ui-font-body);
+}
+
 .board-split,
 .board-split__main,
 .board-split__aside {

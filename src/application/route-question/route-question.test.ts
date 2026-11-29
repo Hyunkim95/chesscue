@@ -102,3 +102,42 @@ it("reports an unrouted question when no model answers", async () => {
     kind: "unrouted",
   });
 });
+
+it("confirms an explicit legal alternative when Nano is unavailable", async () => {
+  const fen = "r2q1r1k/pp1n2bp/6p1/3B1p2/3Pn3/1P3N2/P4PPP/R1BQR1K1 b - - 0 17";
+  for (const text of ["Why not Ndc5?", "What if I play Ndc5 instead"]) {
+    expect(await ask(text, { fen, online: false, device: undefined })).toEqual({
+      kind: "confirm",
+      action: { kind: "what-if", uci: "d7c5" },
+      label: "What if Ndc5?",
+      understood: "Local move parser understood · what-if · Ndc5",
+    });
+  }
+});
+
+it("uses the local preview when both models fail", async () => {
+  expect(
+    await ask("What if I play gxf4?", {
+      cloud: router("Gemini Flash", undefined),
+      device: router("Gemini Nano", undefined),
+    }),
+  ).toMatchObject({
+    kind: "confirm",
+    action: { kind: "what-if", uci: "g3f4" },
+    understood: "Local move parser understood · what-if · gxf4",
+  });
+});
+
+it("leaves an illegal, unnamed, or cancelled alternative unrouted", async () => {
+  const offline = { online: false, device: undefined };
+  expect(await ask("Why not gxh4?", offline)).toEqual({ kind: "unrouted" });
+  expect(await ask("What if my rook takes?", offline)).toEqual({
+    kind: "unrouted",
+  });
+  expect(
+    await ask("What if I play gxf4?", {
+      ...offline,
+      signal: AbortSignal.abort(),
+    }),
+  ).toEqual({ kind: "unrouted" });
+});

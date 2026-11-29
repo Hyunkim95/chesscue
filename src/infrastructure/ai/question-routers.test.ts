@@ -2,11 +2,12 @@ import type * as FirebaseAI from "firebase/ai";
 import { InferenceSource } from "firebase/ai";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { saveGeminiKey } from "../persistence/gemini-key";
 import {
   createFlashQuestionRouter,
   createNanoQuestionRouter,
+  FLASH_ROUTER_MODEL,
   parseDangerReading,
+  parseLineSplit,
 } from "./question-routers";
 
 const { generate, model } = vi.hoisted(() => ({
@@ -61,7 +62,7 @@ function nano() {
   return router;
 }
 
-it("returns the fact id Nano chose, constrained to the position's ids", async () => {
+it("reads with Firebase hybrid inference, constrained to the position's ids", async () => {
   answer('{"fact":"attacked-but-safe:c6"}');
   expect(
     await nano().readDanger(
@@ -71,7 +72,20 @@ it("returns the fact id Nano chose, constrained to the position's ids", async ()
   ).toBe("attacked-but-safe:c6");
   const options = model.mock.calls.at(-1)?.[1] as unknown;
   expect(options).toMatchObject({
-    mode: "only_on_device",
+    mode: "prefer_on_device",
+    inCloudParams: {
+      model: FLASH_ROUTER_MODEL,
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseJsonSchema: {
+          properties: {
+            fact: {
+              enum: ["none", "wins-material:e6", "attacked-but-safe:c6"],
+            },
+          },
+        },
+      },
+    },
     onDeviceParams: {
       promptOptions: {
         responseConstraint: {
@@ -90,17 +104,13 @@ it("returns the fact id Nano chose, constrained to the position's ids", async ()
   });
 });
 
-it("rejects free text, unknown ids and answers from the cloud", async () => {
+it("rejects free text and unknown ids", async () => {
   answer("Your queen is attacked.");
   expect(await nano().readDanger({ text: "queen", facts }, signal)).toBe(
     undefined,
   );
   answer('{"fact":"wins-material:d8"}');
   expect(await nano().readDanger({ text: "rook", facts }, signal)).toBe(
-    undefined,
-  );
-  answer('{"fact":"wins-material:e6"}', InferenceSource.IN_CLOUD);
-  expect(await nano().readDanger({ text: "queen", facts }, signal)).toBe(
     undefined,
   );
   generate.mockRejectedValueOnce(new Error("model not ready"));
@@ -141,30 +151,56 @@ it("constrains hands-free intent to the currently supplied controls and moves", 
   expect(JSON.parse(String(generate.mock.calls[0]?.[0]))).toEqual(context);
 });
 
-it("routes through Flash only on the player's own key, never Firebase's cloud", async () => {
-  localStorage.clear();
-  expect(createFlashQuestionRouter()).toBeUndefined();
-  saveGeminiKey("AIza" + "b".repeat(35));
-  const fetch = vi.fn(() =>
-    Promise.resolve(
-      new Response(
-        JSON.stringify({
-          candidates: [{ content: { parts: [{ text: '{"intent":"why"}' }] } }],
-        }),
-      ),
-    ),
+it("names the model that read it: Nano on the device, Flash in the cloud", async () => {
+  const router = nano();
+  answer('{"fact":"wins-material:e6"}');
+  await router.readDanger({ text: "queen", facts }, signal);
+  expect(router.model).toBe("Gemini Nano");
+  // Where Chrome has no Nano, Firebase answers the same request in the cloud.
+  answer('{"fact":"wins-material:e6"}', InferenceSource.IN_CLOUD);
+  expect(await router.readDanger({ text: "queen", facts }, signal)).toBe(
+    "wins-material:e6",
   );
+  expect(router.model).toBe("Gemini Flash");
+});
+
+it("asks Flash through Firebase AI Logic in the cloud, with no player key", async () => {
+  const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const router = createFlashQuestionRouter();
-  expect(router?.model).toBe("Gemini Flash");
+  if (!router) throw new Error("Expected the Flash router");
+  answer('{"intent":"why"}', InferenceSource.IN_CLOUD);
   expect(
-    await router?.route(
+    await router.route(
       { text: "why Nf3?", fen: "8/8/8/8/8/8/8/K6k w - - 0 1", legalMoves: [] },
       signal,
     ),
   ).toBe("why");
-  expect(fetch).toHaveBeenCalledOnce();
-  expect(model).not.toHaveBeenCalled();
-  vi.unstubAllGlobals();
-  localStorage.clear();
+  expect(model.mock.calls.at(-1)?.[1]).toMatchObject({
+    mode: "only_in_cloud",
+    inCloudParams: { model: FLASH_ROUTER_MODEL },
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(router.model).toBe("Gemini Flash");
+});
+
+it("accepts only a bounded list of tagged parts as a line split", () => {
+  expect(
+    parseLineSplit(
+      '{"parts":[{"text":"knight e6 check","kind":"speaker-move"},{"text":"he takes","kind":"opponent-move"}]}',
+    ),
+  ).toEqual([
+    { text: "knight e6 check", kind: "speaker-move" },
+    { text: "he takes", kind: "opponent-move" },
+  ]);
+  expect(parseLineSplit('{"parts":[]}')).toBeUndefined();
+  expect(
+    parseLineSplit('{"parts":[{"text":"knight e6","kind":"move"}]}'),
+  ).toBeUndefined();
+  expect(
+    parseLineSplit(
+      '{"parts":[{"text":"knight e6","kind":"speaker-move","move":"Ne6"}]}',
+    ),
+  ).toBeUndefined();
+  expect(parseLineSplit("knight e6 | speaker-move")).toBeUndefined();
 });

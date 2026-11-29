@@ -97,7 +97,11 @@ export function boardSequence(
     const fens = [board.fen()];
     for (const uci of line.slice(0, BOARDS - 1)) {
       if (board.isGameOver()) break;
-      board.move(uci);
+      board.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+      });
       fens.push(board.fen());
     }
     return fens;

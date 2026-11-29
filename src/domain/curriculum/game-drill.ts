@@ -1,7 +1,7 @@
 import { sameTransferPosition } from "../transfer/validate";
 import { Chess } from "chess.js";
 
-import { buildGameReplay, buildVariationFrames } from "../analysis/replay-game";
+import { buildGameReplay } from "../analysis/replay-game";
 import { REVIEW_MOVE_TOLERANCE_CP } from "../analysis/review-training";
 import type { LearningMoment, MoveAnalysisFact } from "../analysis/types";
 import { validateMoveAnalysisFact } from "../analysis/validate-fact";
@@ -42,6 +42,23 @@ export interface ObservedMove {
   readonly playedLine: readonly string[];
 }
 
+// Whether every move of a line is legal in turn. Read for every candidate
+// of every analysed game, so it only plays the moves: no frames.
+function playableLine(fen: string, line: readonly string[]): boolean {
+  try {
+    const board = new Chess(fen);
+    for (const uci of line)
+      board.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+      });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function observedGameMoves(
   game: GameRecord,
   analysis: {
@@ -79,7 +96,7 @@ export function observedGameMoves(
       .filter(
         (candidate) =>
           candidate.principalVariation[0] === candidate.uci &&
-          buildVariationFrames(fact.fenBefore, candidate.principalVariation).ok,
+          playableLine(fact.fenBefore, candidate.principalVariation),
       )
       .toSorted((a, b) => b.evaluationCp - a.evaluationCp);
     const best = candidates[0];

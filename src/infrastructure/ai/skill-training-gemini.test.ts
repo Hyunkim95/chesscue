@@ -11,7 +11,7 @@ const { generate, model, cloud, cloudGenerate } = vi.hoisted(() => ({
   cloud: vi.fn(),
   cloudGenerate: vi.fn(),
 }));
-vi.mock("./player-gemini", () => ({ playerGemini: cloud }));
+vi.mock("./cloud-gemini", () => ({ cloudGemini: cloud }));
 vi.mock("../firebase/firebase-client", () => ({
   initializeFirebaseClient: () => ({ status: "ready", services: { app: {} } }),
 }));
@@ -94,9 +94,9 @@ it("accepts only a checked follow-up from cloud and omits raw game data", async 
   );
 });
 
-it("drafts no cloud follow-up without the player's own key", async () => {
+it("drafts no cloud follow-up without Firebase AI Logic", async () => {
   cloud.mockReturnValue(undefined);
   await expect(draftCloudFollowUp(drill, 3, signal)).rejects.toThrow(
-    /Gemini key/,
+    /Firebase AI Logic/,
   );
 });

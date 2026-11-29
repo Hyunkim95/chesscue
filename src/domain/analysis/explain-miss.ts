@@ -17,6 +17,7 @@ import {
 } from "./board-relations";
 import { isMateScore } from "./classify-experiment";
 import { sacrificeThreat } from "./sacrifice-threat";
+import { readingMemo } from "../shared/reading-memo";
 
 // Explains a missed tactic from a checked line without a language model. Every
 // sentence restates a relation chess.js found by replaying the line. The
@@ -51,6 +52,7 @@ interface Fact {
 
 export interface MissedLineExplanation {
   readonly text: string;
+  readonly focusText?: string;
 }
 
 // Most tactics pay off within three learner moves. When they do not, the
@@ -98,6 +100,14 @@ const NAME = {
   q: "queen",
   k: "king",
 } as const;
+// chess.js reads a string move as notation first, which is slow; a move
+// object skips the parse.
+const asMove = (uci: string) => ({
+  from: uci.slice(0, 2),
+  to: uci.slice(2, 4),
+  ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+});
+
 const SIDE = { w: "White", b: "Black" } as const;
 
 // The viewer's own pieces are "your"; the other side's are named by colour.
@@ -384,11 +394,11 @@ function givenBack(fen: string, played: readonly Move[]): number | undefined {
       lineOutcome(start, board, us).gain >= 2
     ) {
       const after = new Chess(board.fen());
-      after.move(move.lan);
+      after.move(asMove(move.lan));
       if (after.attackers(move.to, opponent(us)).length > 0) return index;
     }
     if (changesMaterial(move)) lastChange = index;
-    board.move(move.lan);
+    board.move(asMove(move.lan));
   }
   return undefined;
 }
@@ -411,7 +421,7 @@ function settledLine(
     const replay = new Chess(fen);
     for (const uci of line) {
       if (replay.isGameOver()) break;
-      played.push(replay.move(uci));
+      played.push(replay.move(asMove(uci)));
     }
   } catch {
     // The line ends at its first illegal move.
@@ -430,7 +440,7 @@ function settledLine(
   const board = new Chess(fen);
   const boards: Chess[] = [new Chess(fen)];
   for (const move of moves) {
-    board.move(move.lan);
+    board.move(asMove(move.lan));
     boards.push(new Chess(board.fen()));
   }
   // A line that runs out is not settled while the side to move can still
@@ -499,7 +509,20 @@ function winsWithin(
 // What the better line wins within the replayed moves: a forced mate, at
 // least two points of material, or nothing (a quiet line). The material is
 // counted once it settles, like the explanations' (TACTIC_LINE_VERSION).
+// A pure reading of an immutable line, asked again for the same moment on
+// every screen: remembered, and primed by the snapshot worker.
+export const tacticMemo = readingMemo<"mate" | "material" | undefined>(8_192);
+
 export function tacticKind(
+  fen: string,
+  line: readonly string[],
+): "mate" | "material" | undefined {
+  return tacticMemo.read(`${fen}|${line.join(" ")}`, () =>
+    readTacticKind(fen, line),
+  );
+}
+
+function readTacticKind(
   fen: string,
   line: readonly string[],
 ): "mate" | "material" | undefined {
@@ -529,7 +552,7 @@ export function lineMaterialGain(fen: string, line: readonly string[]): number {
     const board = new Chess(fen);
     const start = new Chess(fen);
     const us = board.turn();
-    for (const uci of line) board.move(uci);
+    for (const uci of line) board.move(asMove(uci));
     return lineOutcome(start, board, us).gain;
   } catch {
     return 0;
@@ -592,6 +615,7 @@ interface LineReading {
   // The sentences after the first one: the tactic, the payoff and the
   // material.
   readonly rest: readonly string[];
+  readonly mated: boolean;
 }
 
 // Replays `learnerMoves` moves of the side that starts the line and states
@@ -722,7 +746,7 @@ function readLine(
     : "";
   if (!mated)
     rest.push(settling + owed + materialText(SIDE[us], gain, balance));
-  return { firstMove, setup, bridge, rest };
+  return { firstMove, setup, bridge, rest, mated };
 }
 
 // A capture answered at once by taking back a piece worth as much on the
@@ -744,7 +768,7 @@ function explainWithin(
 ): MissedLineExplanation | undefined {
   const reading = readLine(input.fen, input.line, learnerMoves);
   if (!reading) return undefined;
-  const { firstMove, setup, rest } = reading;
+  const { firstMove, setup, rest, mated } = reading;
   // A discovered attack is about another piece, so the move's own capture
   // or check is named first: a check is why the attacked piece cannot be
   // saved.
@@ -761,7 +785,13 @@ function explainWithin(
     setup?.text ?? `${firstMove.san} was the stronger move.`,
     ...rest,
   ];
-  return { text: [...parts, ...playedClause(input)].join(" ") };
+  return {
+    text: [...parts, ...playedClause(input)].join(" "),
+    // When the moves already show the tactical payoff, a comparison can
+    // show that explanation without repeating the material accounting.
+    ...(!mated &&
+      rest.length > 1 && { focusText: parts.slice(0, -1).join(" ") }),
+  };
 }
 
 function playedClause(input: MissedLineInput): string[] {
@@ -826,7 +856,13 @@ export function explainAllowedLine(input: {
           ),
         }
       : reading.setup;
-  return { text: [replySentence(played, firstMove, setup), ...rest].join(" ") };
+  const replyText = replySentence(played, firstMove, setup);
+  return {
+    text: [replyText, ...rest].join(" "),
+    ...(!reading.mated && setup.kind === "capture-free" && rest.length === 1
+      ? { focusText: replyText }
+      : {}),
+  };
 }
 
 // A defended piece taken by one worth at least two points less: the

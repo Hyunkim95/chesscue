@@ -130,7 +130,15 @@ export function Pill({
   );
 }
 
-export function Chip({
+// Any chip a screen offers: the code-chosen suggestion chips, or a screen's
+// own, such as the moment's "Ask Flash".
+interface RowChip {
+  readonly id: string;
+  readonly label: string;
+  readonly action: { readonly kind: string };
+}
+
+export function Chip<C extends RowChip = SuggestionChip>({
   chip,
   onSelect,
   primary = false,
@@ -138,8 +146,8 @@ export function Chip({
   disabled = false,
   busy = false,
 }: {
-  readonly chip: SuggestionChip;
-  readonly onSelect: (chip: SuggestionChip) => void;
+  readonly chip: C;
+  readonly onSelect: (chip: C) => void;
   readonly primary?: boolean;
   // Its place in the row, which staggers the pop-in.
   readonly index?: number;
@@ -165,15 +173,15 @@ export function Chip({
 }
 
 // Suggestion chips chosen by code. A "done" chip is drawn as the primary one.
-export function ChipRow({
+export function ChipRow<C extends RowChip = SuggestionChip>({
   chips,
   onSelect,
   label = "Ask Rook",
   disabled = false,
   busyId,
 }: {
-  readonly chips: readonly SuggestionChip[];
-  readonly onSelect: (chip: SuggestionChip) => void;
+  readonly chips: readonly C[];
+  readonly onSelect: (chip: C) => void;
   readonly label?: string;
   // While Rook works: every chip is dimmed, and the one that started the
   // work, if any, shows the spinner.
@@ -256,6 +264,41 @@ export function Sheet({
   );
 }
 
+// The four-pointed sparkle of ChessCue's night sky, as in the film's
+// motion kit: a soft halo, long rays and a fainter diagonal cross.
+export function Glint({
+  size = 24,
+  tone = "gold",
+  className,
+}: {
+  readonly size?: number;
+  readonly tone?: "gold" | "jade" | "ivory";
+  readonly className?: string;
+}) {
+  return (
+    <svg
+      className={`ui-glint ui-glint--${tone}${className ? ` ${className}` : ""}`}
+      viewBox="-12 -12 24 24"
+      width={size}
+      height={size}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle className="ui-glint__halo" r="5" />
+      <path
+        className="ui-glint__rays ui-glint__rays--soft"
+        d="M0-7 .7-.7 7 0 .7.7 0 7-.7.7-7 0-.7-.7Z"
+        transform="rotate(45)"
+      />
+      <path
+        className="ui-glint__rays"
+        d="M0-12 1.1-1.1 12 0 1.1 1.1 0 12-1.1 1.1-12 0-1.1-1.1Z"
+      />
+      <circle className="ui-glint__core" r="1.5" />
+    </svg>
+  );
+}
+
 // A centred celebration over the dimmed screen. The board stays visible
 // behind it. Focus moves into the modal; Continue is the way out.
 export function Modal({
@@ -287,11 +330,24 @@ export function Modal({
       >
         {celebrate && (
           <span className="ui-modal__sparks" aria-hidden="true">
-            {Array.from({ length: 10 }, (_, index) => (
+            <span className="ui-modal__ring" />
+            <Glint className="ui-modal__star" size={44} />
+            {Array.from({ length: 12 }, (_, index) => (
               <i
                 key={index}
                 style={{ "--ui-spark": String(index) } as CSSProperties}
-              />
+              >
+                <Glint
+                  size={index % 3 === 0 ? 22 : 14}
+                  tone={
+                    index % 4 === 1
+                      ? "jade"
+                      : index % 4 === 3
+                        ? "ivory"
+                        : "gold"
+                  }
+                />
+              </i>
             ))}
           </span>
         )}

@@ -196,11 +196,11 @@ export function StudyScreen({
       }
       const messages = {
         quota:
-          "Your Gemini key has reached its usage limit. Try again later or browse the offline examples.",
-        "no-key":
-          "Add your Gemini key in Profile to search master games, or browse the offline examples.",
-        "key-rejected":
-          "Google did not accept your Gemini key. Check it in Profile, or browse the offline examples.",
+          "Master game search has reached today's free limit. Try again later or browse the offline examples.",
+        "no-cloud":
+          "Master game search isn't available in this build. Browse the offline examples.",
+        rejected:
+          "Gemini Cloud refused the request. Try again later or browse the offline examples.",
         unavailable:
           "Gemini Cloud is unavailable. Try again later or browse the offline examples.",
         unverified:

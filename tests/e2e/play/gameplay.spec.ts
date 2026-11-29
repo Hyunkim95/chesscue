@@ -21,6 +21,10 @@ test("plays a legal move and receives a CPU reply without live coaching", async 
   await expect(page.getByRole("status")).toHaveText(/Your move/, {
     timeout: 10_000,
   });
+  await expect(page.locator("main .rook-chat__avatar")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Rook", exact: true }),
+  ).toHaveCount(0);
   const material = page.getByRole("group", { name: "Board balance" });
   await expect(material.getByText("Material", { exact: true })).toBeVisible();
   await expect(material.getByText("0", { exact: true })).toHaveCount(2);
@@ -270,6 +274,10 @@ test.describe("Coached sideline", () => {
     });
     await unread.click();
     const chat = page.getByRole("region", { name: "Rook chat" });
+    await expect(chat.locator(".rook-chat__avatar").first()).toHaveAttribute(
+      "src",
+      /rook-avatar/,
+    );
     await expect(chat).toContainText("Your opponent had mate in 1");
     await expect(chat).toContainText("Qh4#");
   });
@@ -490,7 +498,9 @@ test.describe("Coached sideline", () => {
     ).toBeVisible();
     await expect(chat).toBeVisible();
     await stop.click();
-    await expect(chat.getByText("What mate was available?")).toBeVisible();
+    await expect(
+      chat.getByText("What mate was available?", { exact: true }),
+    ).toBeVisible();
     await expect(
       chat.getByRole("button", { name: "Show on the board" }),
     ).toHaveCount(2);
@@ -509,7 +519,9 @@ test.describe("Coached sideline", () => {
     expect((await rook.boundingBox())?.y).toBeCloseTo(draggedBox.y - 16, 0);
     await rook.click();
     await expect(chat.getByText("I wanted to push a pawn.")).toBeVisible();
-    await expect(chat.getByText("What mate was available?")).toBeVisible();
+    await expect(
+      chat.getByText("What mate was available?", { exact: true }),
+    ).toBeVisible();
     await chat.getByRole("button", { name: "Replay this moment" }).click();
     await expect(
       chat.getByRole("grid", { name: "Sideline replay board" }),

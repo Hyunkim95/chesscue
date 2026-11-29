@@ -33,14 +33,6 @@
     background-color var(--ui-motion-fast);
 }
 
-/* Press feedback on the first frame, eased on release. */
-.tab-bar__tab:active {
-  transform: scale(0.94);
-  color: var(--ui-color-ink);
-  background: color-mix(in srgb, var(--ui-color-brass) 16%, transparent);
-  transition-duration: 0s;
-}
-
 .tab-bar__tab svg {
   width: 24px;
   height: 24px;
@@ -60,6 +52,32 @@
 
 .tab-bar__tab[aria-current="page"] .tab-bar__rook {
   filter: none;
+}
+
+.tab-bar__tab:active {
+  color: var(--ui-color-ink);
+  background: color-mix(in srgb, var(--ui-color-brass) 18%, transparent);
+  transition-duration: 0s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tab-bar__tab:active {
+    transform: scale(0.96);
+  }
+
+  .tab-bar__tab[aria-current="page"] > :is(svg, .tab-bar__rook) {
+    animation: tab-bar-icon-settle var(--ui-motion-slide) ease-out;
+  }
+}
+
+@keyframes tab-bar-icon-settle {
+  from {
+    translate: 0 2px;
+    scale: 0.94;
+  }
+  50% {
+    translate: 0 -1px;
+  }
 }
 
 .tab-bar__tab:focus-visible {

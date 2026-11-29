@@ -6,7 +6,7 @@ export type AskMode = "online" | "offline";
 
 const placeholder: Record<AskMode, string> = {
   online: "Ask Rook anything…",
-  offline: "Tap a chip, or type and I'll check",
+  offline: "Type and I'll check…",
 };
 
 // Typed questions for Rook. The caller routes the text; voice is the

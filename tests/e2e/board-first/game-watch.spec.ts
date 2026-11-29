@@ -22,13 +22,38 @@ test("an imported game replays to its report, stops at the player's win and open
   await expect(
     page.getByRole("heading", { level: 1, name: /You beat Maya/ }),
   ).toBeVisible({ timeout: 20_000 });
-  await page
-    .getByRole("button", { name: "Move 2: a chance you took" })
-    .click({ timeout: 40_000 });
+  const mark = page.getByRole("button", { name: "Move 2: a chance you took" });
+  await expect(mark).toBeVisible({ timeout: 40_000 });
+  const prompt = "Maya played g4. Is there something here?";
+  const textOpacity = await mark.evaluate((button, prompt) => {
+    if (!(button instanceof HTMLButtonElement))
+      throw new Error("Missing replay marker");
+    return new Promise<string[]>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const caption = document.querySelector(
+          ".game-watch .rook-bubble__text",
+        );
+        if (caption?.textContent !== prompt) return;
+        observer.disconnect();
+        resolve(
+          [caption, ...caption.querySelectorAll("*")].map(
+            (element) => getComputedStyle(element).opacity,
+          ),
+        );
+      });
+      observer.observe(document.body, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      button.click();
+    });
+  }, prompt);
+  expect(textOpacity.every((opacity) => opacity === "1")).toBe(true);
 
   // It stops before the win, without naming it.
   const bubble = page.locator(".rook-bubble__text");
-  await expect(bubble).toHaveText("Maya played g4. Is there something here?");
+  await expect(bubble).toHaveText(prompt);
   await page.screenshot({
     path: test.info().outputPath("stop-320.png"),
     animations: "disabled",
@@ -57,7 +82,7 @@ test("an imported game replays to its report, stops at the player's win and open
   });
   await expect(bubble).toContainText("You found Qh4# in the game too.");
   await page.getByRole("button", { name: "Done ✓" }).click();
-  const sheet = page.getByRole("dialog");
+  const sheet = page.getByRole("dialog", { name: "You spotted it! ✨" });
   await expect(sheet).toContainText("played it in a real game");
   await expect(sheet).toContainText(
     /You found Qh4# against Maya( on \w+)?, and again today\./,
@@ -82,4 +107,37 @@ test("an imported game replays to its report, stops at the player's win and open
     path: test.info().outputPath("stop-420.png"),
     animations: "disabled",
   });
+});
+
+test("a chance missed in a replay comes back on Today a day later", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-11-28T10:00:00") });
+  await page.goto("/?ui=board-first#import");
+  await page
+    .getByLabel("Paste completed PGN games")
+    .fill(
+      '[White "Maya"]\n[Black "Me"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1',
+    );
+  await page.getByRole("radio", { name: "I played Black" }).check();
+  await page.getByRole("button", { name: "Import games", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Move 2: a chance you took" })
+    .click({ timeout: 40_000 });
+  await page.getByRole("button", { name: "Try it" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Black to move/ }),
+  ).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Show me" }).click();
+  await page.getByRole("button", { name: "Done ✓" }).click();
+  const sheet = page.getByRole("dialog", { name: "Not this time" });
+  await expect(sheet).toContainText("Today it slipped by. It will come back.");
+  await sheet.getByRole("button", { name: "Continue" }).click();
+
+  await page.clock.setSystemTime(new Date("2026-11-29T09:00:00"));
+  await page.goto("/?ui=board-first#today");
+  await expect(
+    page.getByText("This one came back. Have another look."),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/Your game vs Maya/)).toBeVisible();
 });

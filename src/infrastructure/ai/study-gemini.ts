@@ -31,13 +31,13 @@ import {
   type StudyIntent,
 } from "../../domain/study/position";
 import { initializeFirebaseClient } from "../firebase/firebase-client";
-import { playerGemini } from "./player-gemini";
+import { cloudGemini } from "./cloud-gemini";
 
 import { err, ok, type Result } from "../../shared/result/result";
 
 type ResearchFailure =
-  | "no-key"
-  | "key-rejected"
+  | "no-cloud"
+  | "rejected"
   | "quota"
   | "unavailable"
   | "unverified";
@@ -133,11 +133,11 @@ export function createStudyAI(
     },
   });
   return {
-    // Cloud research runs on the player's own key (owner decision,
+    // Cloud research runs through Firebase AI Logic (owner decision,
     // 28 November 2026): a game locator, then one recorded move, each as
     // checked JSON. Code finds and verifies the score and the position.
     async research(goal, signal) {
-      const locate = playerGemini({
+      const locate = cloudGemini({
         model: RESEARCH_MODEL,
         system: instruction,
         schema: {
@@ -157,7 +157,7 @@ export function createStudyAI(
         },
         timeoutMs: 45_000,
       });
-      const choose = playerGemini({
+      const choose = cloudGemini({
         model: RESEARCH_MODEL,
         system: instruction,
         schema: {
@@ -179,7 +179,7 @@ export function createStudyAI(
         },
         timeoutMs: 45_000,
       });
-      if (!locate || !choose) return err("no-key");
+      if (!locate || !choose) return err("no-cloud");
       const failure = (
         status: "quota" | "rejected" | "failed",
       ): Result<never, ResearchFailure> =>
@@ -187,7 +187,7 @@ export function createStudyAI(
           status === "quota"
             ? "quota"
             : status === "rejected"
-              ? "key-rejected"
+              ? "rejected"
               : "unavailable",
         );
       const json = (text: string): unknown => {

@@ -1,13 +1,10 @@
-import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { useEffect, useRef, useState } from "react";
 import type { PlayerHistory } from "../infrastructure/persistence/player-history";
 import type { CompletedGameAnalysis } from "../application/analyze-game/analyze-completed-game";
 import type { GameRecord } from "../domain/game/types";
 import type { Result } from "../shared/result/result";
-import {
-  observedGameMoves,
-  type ObservedMove,
-} from "../domain/curriculum/game-drill";
+import type { ObservedMove } from "../domain/curriculum/game-drill";
 import {
   buildPlayingSnapshot,
   snapshotGames,
@@ -15,60 +12,36 @@ import {
 import { detectOnDeviceCapability } from "../infrastructure/ai/on-device-capability";
 import { ANALYSIS_VERSION } from "./adaptive-profile";
 import {
+  deriveGame,
+  deriveUnits,
+} from "../infrastructure/snapshot/derive-game";
+import { BOARD_UNIT_MODEL } from "../infrastructure/models/board-unit-model-asset";
+import {
   boardSequence,
-  predictBoardUnits,
+  type BoardUnitPrediction,
 } from "../domain/curriculum/board-unit-model";
 
-// Adds the board model's unit to each drill so the practice recommendation
-// follows the tactic in the missed line. Results are cached per position and
-// line; without the model the classifier fallback in unitForDrill applies.
-async function addBoardUnits(
-  moves: ObservedMove[],
-  history: PlayerHistory,
-  isCurrent: () => boolean,
-) {
-  const { loadBoardUnitModel } =
-    await import("../infrastructure/models/board-unit-model-asset");
-  const model = await loadBoardUnitModel();
-  if (!model) return;
-  const prediction = z.object({
-    unitId: z.string().min(1),
-    probability: z.number().min(0).max(1),
-  });
-  for (const [index, entry] of moves.entries()) {
-    if (!isCurrent()) return;
-    if (entry.drill.mateInOne || entry.drill.backRank) continue;
-    const { fen, verification } = entry.drill.exercise;
-    const fens = boardSequence(fen, verification.principalVariation);
-    if (!fens) continue;
-    const key = history.key(JSON.stringify([model.name, fens]));
-    let cached: z.infer<typeof prediction> | undefined;
-    try {
-      const stored = prediction.safeParse(
-        JSON.parse(localStorage.getItem(key) ?? "null"),
-      );
-      if (stored.success) cached = stored.data;
-    } catch {
-      // An unreadable cache entry is recomputed.
-    }
-    const top = cached ?? predictBoardUnits(model, fens)[0];
-    if (!top) continue;
-    if (!cached) {
-      try {
-        localStorage.setItem(key, JSON.stringify(top));
-      } catch {
-        // Storage is a cache only.
-      }
-      // Yield between predictions so the panel stays responsive.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    moves[index] = {
-      ...entry,
-      drill: {
-        ...entry.drill,
-        predictedUnit: { ...top, model: model.name },
-      },
-    };
+const storedPrediction = z.object({
+  unitId: z.string().min(1),
+  probability: z.number().min(0).max(1),
+});
+
+// The board model's answer for a line, kept on the device: a cache only.
+function storedUnit(key: string): BoardUnitPrediction | undefined {
+  try {
+    return storedPrediction.safeParse(
+      JSON.parse(localStorage.getItem(key) ?? "null"),
+    ).data;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeUnit(key: string, unit: BoardUnitPrediction): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(unit));
+  } catch {
+    // Storage is a cache only.
   }
 }
 
@@ -103,6 +76,10 @@ export function usePlayingSnapshot(
   }>();
   // Completed games and their active-version analysis are immutable.
   const observations = useRef(new Map<string, readonly ObservedMove[]>());
+  // Each game's moments as soon as they are read. A run cut short by a new
+  // analysis or a screen change resumes from here instead of replaying every
+  // game's lines again (SLO-014).
+  const read = useRef(new Map<string, readonly ObservedMove[]>());
   // The inputs of the last run that finished. Switching to a screen that does
   // not need the snapshot and back keeps it instead of rebuilding it.
   const finished = useRef<
@@ -159,13 +136,36 @@ export function usePlayingSnapshot(
       }
       const keyFor = (game: GameRecord) =>
         JSON.stringify([history.name, game.id]);
-      function collect(game: GameRecord, analysis: CompletedGameAnalysis) {
+      // In the snapshot worker: the page only waits, it never computes.
+      async function collect(
+        game: GameRecord,
+        analysis: CompletedGameAnalysis,
+      ) {
+        const key = keyFor(game);
+        let moments = read.current.get(key);
+        if (moments === undefined) {
+          moments = await deriveGame(game, analysis);
+          read.current.set(key, moments);
+        }
         const start = newMoves.length;
-        newMoves.push(...observedGameMoves(game, analysis));
-        newGames.push({ key: keyFor(game), start, end: newMoves.length });
+        newMoves.push(...moments);
+        newGames.push({ key, start, end: newMoves.length });
         checked++;
       }
-      for (const game of eligible) {
+      // Today shows a moment from the newest games, so those are read first
+      // and published at once; the rest follow, at most once a second.
+      let published = 0;
+      const publishSoon = () => {
+        if (published > 0 && Date.now() - published < 1_000) return;
+        published = Date.now();
+        publish();
+      };
+      const playedAt = (game: GameRecord) =>
+        Date.parse(game.completedAt ?? "") || 0;
+      const newestFirst = eligible.toSorted(
+        (a, b) => playedAt(b) - playedAt(a),
+      );
+      for (const game of newestFirst) {
         const cached = observations.current.get(keyFor(game));
         if (cached !== undefined) {
           existingMoves.push(...cached);
@@ -175,8 +175,11 @@ export function usePlayingSnapshot(
         const record = await history.analyses.get(game.id, ANALYSIS_VERSION);
         if (!isCurrent()) return;
         if (!record.ok) failed++;
-        else if (record.value !== null) collect(game, record.value);
-        else missing.push(game);
+        else if (record.value !== null) {
+          await collect(game, record.value);
+          if (!isCurrent()) return;
+          publishSoon();
+        } else missing.push(game);
       }
       publish();
       if (mode === "backfill") {
@@ -184,7 +187,7 @@ export function usePlayingSnapshot(
           if (!isCurrent()) return;
           const result = await analyze(history, game);
           if (!isCurrent()) return;
-          if (result.ok) collect(game, result.value);
+          if (result.ok) await collect(game, result.value);
           else failed++;
           publish();
         }
@@ -227,12 +230,49 @@ export function usePlayingSnapshot(
           // A verified mate remains playable even without a model label.
         }
       }
-      // Board-model units come after the mate labels: mates never use them, and
-      // running them first would delay the back-rank recommendation.
-      if (newMoves.some(({ drill }) => !drill.mateInOne && !drill.backRank)) {
-        await addBoardUnits(newMoves, history, isCurrent);
-        publish();
+      // The board model's units come last, a game at a time in the worker:
+      // they only refine the practice recommendation. Predictions are kept
+      // on the device, so a reopened panel never runs the model again.
+      for (const { start, end } of newGames) {
+        if (!isCurrent()) return;
+        const items = newMoves.slice(start, end).flatMap((entry, offset) => {
+          if (entry.drill.mateInOne || entry.drill.backRank) return [];
+          if (entry.drill.predictedUnit) return [];
+          const { fen, verification } = entry.drill.exercise;
+          const fens = boardSequence(fen, verification.principalVariation);
+          if (!fens) return [];
+          const storeKey = history.key(
+            JSON.stringify([BOARD_UNIT_MODEL, fens]),
+          );
+          return [
+            {
+              index: start + offset,
+              storeKey,
+              fens,
+              drill: entry.drill,
+              known: storedUnit(storeKey),
+            },
+          ];
+        });
+        if (items.length === 0) continue;
+        const units = await deriveUnits(items);
+        if (!isCurrent()) return;
+        for (const [at, item] of items.entries()) {
+          const top = units[at];
+          const entry = newMoves[item.index];
+          if (!top || !entry) continue;
+          if (!item.known) storeUnit(item.storeKey, top);
+          newMoves[item.index] = {
+            ...entry,
+            drill: {
+              ...entry.drill,
+              predictedUnit: { ...top, model: BOARD_UNIT_MODEL },
+            },
+          };
+        }
+        publishSoon();
       }
+      publish();
       if (!isCurrent()) return;
       for (const { key, start, end } of newGames)
         observations.current.set(key, newMoves.slice(start, end));
