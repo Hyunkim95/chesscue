@@ -2,62 +2,42 @@ import "./rook-character.css";
 
 export type RookMood = "idle" | "think" | "happy" | "hmm" | "warm" | "cool";
 
-// Rook's tower, drawn in the night-sky style of the film: a jade body with
-// brass line-work, a small constellation on his chest and a star that
-// twinkles over his crown. src/assets/brand/rook.svg is the same drawing at
+// Rook, engraved like a figure in a star atlas: a Staunton rook in night
+// jade with fine brass line-work, his constellation etched on the body and
+// a star over his crown. He has no face: two lantern lights in his arrow
+// slits carry the mood. src/assets/brand/rook.svg is the same drawing at
 // rest, for places that show him as a picture.
-const CROWN =
-  "M20 31q0-7 7-7h11q7 0 7 7v8h5v-8q0-7 7-7h6q7 0 7 7v8h5v-8q0-7 7-7h11q7 0 7 7v25H20Z";
-const BODY = "M27 62h66c3 26 3 50 6 74H21c3-24 3-48 6-74Z";
-const COLLAR = "M21 50h78q6 0 6 6t-6 6H21q-6 0-6-6t6-6Z";
-const BASE = "M20 134h80l7 10H13Z";
-const PLINTH = "M12 144h96q5 0 5 5v6q0 5-5 5H12q-5 0-5-5v-6q0-5 5-5Z";
-const DOOR = "M54 136v-6a6 6 0 0 1 12 0v6";
-const CHEST: readonly (readonly [number, number])[] = [
-  [46, 113],
-  [54, 107],
-  [65, 110],
-  [73, 117],
+const CROWN = "M26 14H42V23H50V14H70V23H78V14H94V34L88 42H32L26 34Z";
+const COLLAR = "M33 42H87V47H33Z";
+const BODY =
+  "M36 47C38 52 41 56 41 64L39 116C39 121 35 125 30 128H90C85 125 81 121 81 116L79 64C79 56 82 52 84 47Z";
+const RING = "M28 128H92V134H28Z";
+const FOOT = "M24 134H96L102 146H18Z";
+const PLINTH = "M14 146H106V154H14Z";
+const SLITS = [
+  "M48 85V70A3 3 0 0 1 54 70V85Z",
+  "M66 85V70A3 3 0 0 1 72 70V85Z",
+];
+const ETCH = ["M42 30H78", "M41 55H79", "M40 112H80", "M33 139H87"];
+const STARS: readonly (readonly [number, number, number])[] = [
+  [50, 96, 1.1],
+  [57, 92, 1.5],
+  [66, 95, 1.1],
+  [70, 104, 1.3],
+  [55, 106, 1],
 ];
 
-function Eye({ x, mood }: { readonly x: number; readonly mood: RookMood }) {
-  const y = 86;
-  if (mood === "happy")
-    return (
-      <path
-        className="rook-character__eye rook-character__eye--arc"
-        d={`M${String(x - 7)} ${String(y + 2)}q7-10 14 0`}
-      />
-    );
-  if (mood === "warm")
-    return (
-      <path
-        className="rook-character__eye rook-character__eye--arc"
-        d={`M${String(x - 7)} ${String(y - 2)}q7 8 14 0`}
-      />
-    );
-  if (mood === "cool" || (mood === "hmm" && x < 60))
-    return (
-      <path
-        className="rook-character__eye rook-character__eye--arc"
-        d={`M${String(x - 6)} ${String(y)}h12`}
-      />
-    );
-  const look = mood === "think" ? { dx: 2, dy: -3 } : { dx: 0, dy: 0 };
+function Lantern({ side, x }: { readonly side: string; readonly x: number }) {
   return (
-    <g
-      className="rook-character__eye"
-      transform={`translate(${String(x + look.dx)} ${String(y + look.dy)})`}
-    >
-      <circle className="rook-character__glow" r="10" />
-      <circle className="rook-character__pupil" r="6.4" />
-      <circle className="rook-character__shine" cx="2" cy="-2.2" r="2" />
+    <g className={`rook-character__eye rook-character__eye--${side}`}>
+      <circle className="rook-character__glow" cx={x} cy="77" r="6" />
+      <circle className="rook-character__light" cx={x} cy="77" r="1.9" />
     </g>
   );
 }
 
-// Rook's body. The mood drives the star eyes and pose; the words live in
-// RookBubble. Decorative: the bubble carries the meaning.
+// Rook's body. The mood lights his lanterns; the words live in RookBubble.
+// Decorative: the bubble carries the meaning.
 export function RookCharacter({
   mood,
   size = "md",
@@ -73,78 +53,46 @@ export function RookCharacter({
     >
       <svg viewBox="0 0 120 170" focusable="false">
         <defs>
-          <linearGradient id="rook-jade" x1="0" x2="1" y1="0" y2="1">
-            <stop offset="0" stopColor="#3f9a80" />
-            <stop offset="0.55" stopColor="#1f5a4a" />
-            <stop offset="1" stopColor="#123a30" />
+          <linearGradient id="rook-night" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0" stopColor="#2a6b59" />
+            <stop offset="0.5" stopColor="#174238" />
+            <stop offset="1" stopColor="#0c241e" />
           </linearGradient>
         </defs>
         <g className="rook-character__tower">
-          <path className="rook-character__stone" d={PLINTH} />
-          <path className="rook-character__stone" d={BASE} />
-          <path className="rook-character__stone" d={BODY} />
-          <path className="rook-character__stone" d={COLLAR} />
-          <path className="rook-character__stone" d={CROWN} />
+          {[PLINTH, FOOT, RING, BODY, COLLAR, CROWN].map((d) => (
+            <path key={d} className="rook-character__stone" d={d} />
+          ))}
           <path
             className="rook-character__sheen"
-            d="M31 64h7q-2 34 0 68h-8q2-34 1-68Z"
+            d="M44 50C45 56 46 60 46 66L44 116"
           />
-          <path className="rook-character__line" d={DOOR} />
+          {ETCH.map((d) => (
+            <path key={d} className="rook-character__etch" d={d} />
+          ))}
+          {SLITS.map((d) => (
+            <path key={d} className="rook-character__slit" d={d} />
+          ))}
+          <Lantern side="left" x={51} />
+          <Lantern side="right" x={69} />
           <path
-            className="rook-character__chest"
-            d={`M${CHEST.map(([x, y]) => `${String(x)} ${String(y)}`).join("L")}`}
+            className="rook-character__chart"
+            d="M50 96L57 92L66 95L70 104M57 92L55 106"
           />
-          {CHEST.map(([x, y], index) => (
+          {STARS.map(([x, y, r]) => (
             <circle
-              key={index}
-              className="rook-character__chest-star"
+              key={`${String(x)}-${String(y)}`}
+              className="rook-character__star"
               cx={x}
               cy={y}
-              r={index === 1 ? 2.2 : 1.5}
+              r={r}
             />
           ))}
-          <Eye x={45} mood={mood} />
-          <Eye x={75} mood={mood} />
-          {(mood === "happy" || mood === "warm") && (
-            <>
-              <ellipse
-                className="rook-character__blush"
-                cx="33"
-                cy="99"
-                rx="6"
-                ry="3"
-              />
-              <ellipse
-                className="rook-character__blush"
-                cx="87"
-                cy="99"
-                rx="6"
-                ry="3"
-              />
-            </>
-          )}
-          <path
-            className="rook-character__mouth"
-            d={
-              mood === "happy"
-                ? "M52 100q8 9 16 0"
-                : mood === "hmm"
-                  ? "M55 103q5-3 10 0"
-                  : mood === "warm"
-                    ? "M53 100q7 6 14 0"
-                    : "M55 101q5 4 10 0"
-            }
-          />
         </g>
         <path
           className="rook-character__crown-star"
-          d="M60 2l2 7.5L70 12l-8 2.5L60 22l-2-7.5L50 12l8-2.5Z"
+          d="M60 0l1.2 5.3L66 7l-4.8 1.7L60 14l-1.2-5.3L54 7l4.8-1.7Z"
         />
-        {mood === "think" && (
-          <g className="rook-character__orbit">
-            <path d="M0-5 1.1-1.1 5 0 1.1 1.1 0 5-1.1 1.1-5 0-1.1-1.1Z" />
-          </g>
-        )}
       </svg>
     </div>
   );

@@ -13,109 +13,97 @@
   display: block;
   width: 100%;
   overflow: visible;
-  filter: drop-shadow(0 5px 7px #0007);
+  filter: drop-shadow(0 6px 8px #0008);
 }
 
+/* Night jade, engraved in brass hairlines. */
 .rook-character__stone {
-  fill: url(#rook-jade);
+  fill: url(#rook-night);
   stroke: var(--ui-color-gold);
-  stroke-width: 2.6;
-  stroke-linejoin: round;
+  stroke-width: 1.3;
+  stroke-linejoin: miter;
 }
 
 .rook-character__sheen {
-  fill: #ffffff;
-  opacity: 0.09;
-}
-
-.rook-character__line,
-.rook-character__mouth {
   fill: none;
-  stroke: var(--ui-color-gold);
+  stroke: #ffffff;
   stroke-width: 2.4;
-  stroke-linecap: round;
+  opacity: 0.08;
 }
 
-.rook-character__mouth {
-  stroke-width: 2;
-  opacity: 0.85;
-}
-
-.rook-character__chest {
+.rook-character__etch {
   fill: none;
   stroke: var(--ui-color-gold);
-  stroke-width: 0.9;
-  stroke-dasharray: 2 2.5;
-  opacity: 0.6;
+  stroke-width: 0.6;
+  opacity: 0.55;
 }
 
-.rook-character__chest-star {
-  fill: #fff3d0;
+.rook-character__slit {
+  fill: #071512;
+  stroke: var(--ui-color-gold);
+  stroke-width: 0.8;
 }
 
-.rook-character__eye {
-  transition: transform var(--ui-motion-base);
-}
-
-.rook-character__glow {
-  fill: #ffd77a;
-  opacity: 0.35;
-  filter: blur(2px);
-}
-
-.rook-character__pupil {
-  fill: #ffe7a6;
-}
-
-.rook-character__shine {
-  fill: #ffffff;
-}
-
-.rook-character__eye--arc {
+.rook-character__chart {
   fill: none;
-  stroke: #ffe7a6;
-  stroke-width: 3;
-  stroke-linecap: round;
+  stroke: var(--ui-color-gold);
+  stroke-width: 0.5;
+  stroke-dasharray: 1.4 1.6;
+  opacity: 0.7;
 }
 
-.rook-character__blush {
-  fill: var(--ui-color-coral);
+.rook-character__star {
+  fill: #fff1cf;
+}
+
+/* The lantern lights: the mood is in their glow. */
+.rook-character__glow {
+  fill: #ffcf6a;
   opacity: 0.45;
+  filter: blur(2px);
+  transition:
+    opacity var(--ui-motion-base),
+    fill var(--ui-motion-base);
+}
+
+.rook-character__light {
+  fill: #fff0c2;
+  transition: fill var(--ui-motion-base);
 }
 
 .rook-character__crown-star {
   fill: var(--ui-color-gold);
   transform-box: fill-box;
   transform-origin: center;
-  animation: rook-twinkle 2.8s ease-in-out infinite;
-}
-
-.rook-character__orbit {
-  fill: var(--ui-color-gold);
-  animation: rook-orbit 2.4s linear infinite;
-  transform-origin: 60px 40px;
-}
-
-.rook-character__orbit path {
-  transform: translate(60px, -2px);
+  animation: rook-twinkle 3.2s ease-in-out infinite;
 }
 
 .rook-character--idle {
   animation: rook-breathe 3s ease-in-out infinite;
 }
 
-.rook-character--idle .rook-character__eye {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: rook-blink 5s ease-in-out infinite;
+.rook-character--idle .rook-character__glow {
+  animation: rook-lantern 4s ease-in-out infinite;
 }
 
-.rook-character--think .rook-character__pupil {
+.rook-character--think .rook-character__eye--left .rook-character__glow {
   animation: rook-flicker 1.2s infinite;
+}
+
+.rook-character--think .rook-character__eye--right .rook-character__glow {
+  animation: rook-flicker 1.2s 0.6s infinite;
+}
+
+.rook-character--think .rook-character__crown-star {
+  animation: rook-turn 3s linear infinite;
 }
 
 .rook-character--happy {
   animation: rook-hop 0.7s;
+}
+
+.rook-character--happy .rook-character__glow {
+  opacity: 0.85;
 }
 
 .rook-character--happy .rook-character__crown-star {
@@ -123,16 +111,29 @@
 }
 
 .rook-character--hmm {
-  transform: rotate(-6deg);
+  transform: rotate(-4deg);
 }
 
-.rook-character--hmm .rook-character__glow,
-.rook-character--cool .rook-character__glow {
-  opacity: 0.18;
+.rook-character--hmm .rook-character__eye--left .rook-character__glow {
+  opacity: 0.12;
 }
 
 .rook-character--warm {
-  transform: rotate(3deg);
+  transform: rotate(2deg);
+}
+
+.rook-character--warm .rook-character__glow {
+  fill: #ffb347;
+  opacity: 0.75;
+}
+
+.rook-character--cool .rook-character__glow {
+  fill: var(--ui-color-jade);
+  opacity: 0.3;
+}
+
+.rook-character--cool .rook-character__light {
+  fill: #d8f2e6;
 }
 
 .rook-says {
@@ -317,20 +318,15 @@
   }
 }
 
-@keyframes rook-blink {
-  0%,
-  92%,
-  100% {
-    scale: 1 1;
-  }
-  95% {
-    scale: 1 0.1;
+@keyframes rook-turn {
+  to {
+    rotate: 360deg;
   }
 }
 
-@keyframes rook-orbit {
-  to {
-    rotate: 360deg;
+@keyframes rook-lantern {
+  50% {
+    opacity: 0.7;
   }
 }
 
@@ -357,9 +353,8 @@
 @media (prefers-reduced-motion: reduce) {
   .rook-character,
   .rook-character__eye,
-  .rook-character__pupil,
+  .rook-character__glow,
   .rook-character__crown-star,
-  .rook-character__orbit,
   .rook-bubble,
   .rook-bubble__line,
   .ask-bar__mic--listening {
