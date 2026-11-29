@@ -147,7 +147,7 @@
   width: 2rem;
   height: 2.4rem;
   flex: 0 0 auto;
-  background: url("../../assets/brand/rook.svg") center / contain no-repeat;
+  background: url("../../assets/brand/rook.webp") center / contain no-repeat;
   content: "";
 }
 

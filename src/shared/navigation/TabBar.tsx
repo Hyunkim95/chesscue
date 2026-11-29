@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import rook from "../../assets/brand/rook.svg";
+import rook from "../../assets/brand/rook.webp";
 import "./tab-bar.css";
 
 export type TabId = "today" | "play" | "sky" | "games";

@@ -170,10 +170,10 @@
   background: center / contain no-repeat;
 }
 .game-mode-choice--rated::before {
-  background-image: url("../assets/brand/rank-copper.svg");
+  background-image: url("../assets/brand/rating-rook.webp");
 }
 .game-mode-choice--coached::before {
-  background-image: url("../assets/brand/rook.svg");
+  background-image: url("../assets/brand/rook.webp");
 }
 .game-mode-choice--blindfold::before {
   content: "♘";

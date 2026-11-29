@@ -3,8 +3,8 @@ import { BusyButton } from "../../shared/ui/primitives";
 import { EmptyState } from "../../shared/empty-state/EmptyState";
 import { ScreenHeader } from "../../shared/navigation/ScreenHeader";
 import { useEffect, useState } from "react";
-import bronzeRook from "../../assets/brand/rank-copper.svg";
-import jadeRook from "../../assets/brand/rook.svg";
+import bronzeRook from "../../assets/brand/rating-rook.webp";
+import jadeRook from "../../assets/brand/rook.webp";
 
 import {
   firstCrossing,
