@@ -15,18 +15,36 @@ async function openReview(
   ply = 5,
   side: "White" | "Black" = "Black",
 ) {
-  await page.clock.install();
+  const start = new Date();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
   await page.goto("/?ui=board-first#import");
   await page.getByLabel("Paste completed PGN games").fill(record);
   await page.getByRole("radio", { name: `I played ${side}` }).check();
   await page.getByRole("button", { name: "Import games", exact: true }).click();
   const board = page.getByRole("grid", { name: /after 0 moves/ });
   await expect(board).toBeVisible({ timeout: 20_000 });
-  await page.clock.runFor(ply * 1_000);
-  await expect(
-    page.getByRole("grid", { name: new RegExp(`after ${String(ply)} moves`) }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  const target = page.getByRole("grid", {
+    name: new RegExp(`after ${String(ply)} moves`),
+  });
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  const keepWatching = page.getByRole("button", { name: "Keep watching" });
+  // Advance in small steps so a timer that is rescheduled by a marker update
+  // can still fire and the replay stops at the exact ply for the question.
+  await expect
+    .poll(
+      async () => {
+        if (await keepWatching.isVisible()) await keepWatching.click();
+        if ((await target.isVisible()) && (await pause.isVisible()))
+          return true;
+        await page.clock.runFor(100);
+        return false;
+      },
+      { intervals: [10] },
+    )
+    .toBe(true);
+  await pause.click();
+  await page.clock.resume();
 }
 
 async function ask(page: Page, words: string) {
