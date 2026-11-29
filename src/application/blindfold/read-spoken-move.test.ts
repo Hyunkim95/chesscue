@@ -10,7 +10,9 @@ function reader(
   choice: string | undefined,
   model: "Gemini Nano" | "Gemini Flash",
 ) {
-  const routeVoice = vi.fn(() => Promise.resolve(choice));
+  const routeVoice = vi.fn<NonNullable<QuestionRouter["routeVoice"]>>(() =>
+    Promise.resolve(choice),
+  );
   const router: QuestionRouter = {
     model,
     route: () => Promise.resolve(undefined),
@@ -76,6 +78,22 @@ describe("reading a blindfold move", () => {
       by: "Gemini Nano",
       move: { san: "e4" },
     });
+  });
+
+  it("rejects a model move that contradicts the stated distance", async () => {
+    const { router, routeVoice } = reader("move-e2e3", "Gemini Nano");
+    const reading = await readSpokenMove({
+      text: "the king's pawn, two squares up",
+      fen: START,
+      reader: router,
+      signal,
+    });
+    expect(routeVoice).toHaveBeenCalledOnce();
+    const options = routeVoice.mock.calls[0]?.[0]?.moves ?? [];
+    expect(options.map(({ uci }) => uci)).toContain("e2e4");
+    expect(options.map(({ uci }) => uci)).not.toContain("e2e3");
+    expect(options.map(({ uci }) => uci)).not.toContain("g1f3");
+    expect(reading).toEqual({ kind: "unread" });
   });
 
   it("never plays a move the reader was not offered", async () => {

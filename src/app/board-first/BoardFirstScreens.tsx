@@ -863,14 +863,39 @@ export function BoardFirstScreens({
             }}
             assessPosition={readBar}
             readDanger={
-              dangers && nanoReady
-                ? async (text, signal) =>
-                    readDanger({
+              dangers && (nanoReady || (online && canUse("open-chat")))
+                ? async (text, signal, coaching) => {
+                    const { device, cloud } = await questionRouters();
+                    const context = {
                       text,
                       facts: dangers,
-                      router: (await questionRouters()).device,
-                      signal,
-                    })
+                      coaching,
+                      signal: AbortSignal.any([
+                        signal,
+                        AbortSignal.timeout(18_000),
+                      ]),
+                    };
+                    const local = await readDanger({
+                      ...context,
+                      router: nanoReady ? device : undefined,
+                    });
+                    if (
+                      !online ||
+                      !canUse("open-chat") ||
+                      context.signal.aborted ||
+                      (local.kind === "read" && local.factId !== undefined) ||
+                      local.kind === "request-hint" ||
+                      local.kind === "request-explanation"
+                    )
+                      return local;
+                    const onlineReading = await readDanger({
+                      ...context,
+                      router: cloud,
+                    });
+                    return onlineReading.kind === "unrouted"
+                      ? local
+                      : onlineReading;
+                  }
                 : undefined
             }
             pickHint={

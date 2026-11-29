@@ -87,6 +87,7 @@ import {
   startSpot,
   type DangerMoment,
   type SpotState,
+  explainSpotDanger,
 } from "../../domain/session/spot-danger";
 import {
   advanceSession,
@@ -104,10 +105,12 @@ import type {
 } from "../../domain/session/types";
 import type { Result } from "../../shared/result/result";
 import type { HintPick } from "../../application/route-question/pick-hint";
+import { voiceNotation } from "../../domain/game/voice-notation";
+import type { DangerCoachingContext } from "../../application/route-question/question-router";
 import { AskBar } from "../../shared/rook/AskBar";
 import { useRookNarration } from "../../shared/rook/use-rook-narration";
 import { echoOf } from "../../shared/rook/echo";
-import { voiceMoves, voiceNotation } from "./voice-move";
+import { voiceMoves } from "./voice-move";
 import { useRookSpeech } from "../../shared/rook/use-rook-speech";
 import { RookSpeechStatus } from "../../shared/rook/RookSpeechStatus";
 import { RookBubble, RookSays } from "../../shared/rook/RookBubble";
@@ -601,7 +604,11 @@ export function MomentScreen({
   // Spot the danger: the on-device model matches typed words to the checked
   // danger facts. Absent when no on-device model is ready.
   readonly readDanger?:
-    | ((text: string, signal: AbortSignal) => Promise<DangerReading>)
+    | ((
+        text: string,
+        signal: AbortSignal,
+        coaching?: DangerCoachingContext,
+      ) => Promise<DangerReading>)
     | undefined;
   // Hints that fit the player's answer: the on-device model picks one of the
   // hints code built for the position. Absent without an on-device model.
@@ -1630,10 +1637,23 @@ export function MomentScreen({
     }
     setSay({ text: "Let me think…", mood: "think" });
     const signal = controller.current.signal;
-    const reading = await whileBusy(readDanger(text, signal));
+    const reading = await whileBusy(
+      readDanger(text, signal, {
+        goal: danger.question,
+        usedHelp: session.helped,
+      }),
+    );
     if (signal.aborted) return;
     if (reading.kind === "unrouted") {
       setSay({ text: fallback, mood: "hmm" });
+      return;
+    }
+    if (reading.kind === "request-hint") {
+      spotHintOnBoard(reading.understood);
+      return;
+    }
+    if (reading.kind === "request-explanation") {
+      showSpotExplanation(reading.understood);
       return;
     }
     const next = advanceSpot(danger, moment.fen, spot, {
@@ -1670,9 +1690,20 @@ export function MomentScreen({
     });
   }
 
-  function spotHintOnBoard() {
+  function showSpotExplanation(understood?: string) {
+    if (!danger) return;
+    const explanation = explainSpotDanger(danger, moment.fen);
+    if (!explanation) return;
+    send({ kind: "help" });
+    setStory(undefined);
+    setView(spotView({ kind: "spotted", factId: explanation.factId }));
+    setSay({ text: explanation.text, mood: "idle", understood });
+  }
+
+  function spotHintOnBoard(understood?: string) {
     if (!danger) return;
     const hint = spotHint(danger, moment.fen);
+    if (hint) send({ kind: "help" });
     setStory(undefined);
     setView({
       ...start,
@@ -1681,6 +1712,7 @@ export function MomentScreen({
     setSay({
       text: hint?.text ?? spotLine(danger, moment.fen, spot),
       mood: "idle",
+      understood,
     });
   }
 
@@ -3330,9 +3362,24 @@ export function MomentScreen({
               </Pill>
             )}
             {looking && (
-              <Pill onClick={spotHintOnBoard} disabled={busy}>
-                Hint
-              </Pill>
+              <>
+                <Pill
+                  onClick={() => {
+                    spotHintOnBoard();
+                  }}
+                  disabled={busy}
+                >
+                  Hint
+                </Pill>
+                <Pill
+                  onClick={() => {
+                    showSpotExplanation();
+                  }}
+                  disabled={busy}
+                >
+                  Show the danger
+                </Pill>
+              </>
             )}
             {lineAvailable && line.kind === "broke" && (
               <Button

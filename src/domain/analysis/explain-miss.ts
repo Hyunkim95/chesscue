@@ -52,6 +52,7 @@ interface Fact {
 
 export interface MissedLineExplanation {
   readonly text: string;
+  readonly focusText?: string;
 }
 
 // Most tactics pay off within three learner moves. When they do not, the
@@ -614,6 +615,7 @@ interface LineReading {
   // The sentences after the first one: the tactic, the payoff and the
   // material.
   readonly rest: readonly string[];
+  readonly mated: boolean;
 }
 
 // Replays `learnerMoves` moves of the side that starts the line and states
@@ -744,7 +746,7 @@ function readLine(
     : "";
   if (!mated)
     rest.push(settling + owed + materialText(SIDE[us], gain, balance));
-  return { firstMove, setup, bridge, rest };
+  return { firstMove, setup, bridge, rest, mated };
 }
 
 // A capture answered at once by taking back a piece worth as much on the
@@ -766,7 +768,7 @@ function explainWithin(
 ): MissedLineExplanation | undefined {
   const reading = readLine(input.fen, input.line, learnerMoves);
   if (!reading) return undefined;
-  const { firstMove, setup, rest } = reading;
+  const { firstMove, setup, rest, mated } = reading;
   // A discovered attack is about another piece, so the move's own capture
   // or check is named first: a check is why the attacked piece cannot be
   // saved.
@@ -783,7 +785,13 @@ function explainWithin(
     setup?.text ?? `${firstMove.san} was the stronger move.`,
     ...rest,
   ];
-  return { text: [...parts, ...playedClause(input)].join(" ") };
+  return {
+    text: [...parts, ...playedClause(input)].join(" "),
+    // When the moves already show the tactical payoff, a comparison can
+    // show that explanation without repeating the material accounting.
+    ...(!mated &&
+      rest.length > 1 && { focusText: parts.slice(0, -1).join(" ") }),
+  };
 }
 
 function playedClause(input: MissedLineInput): string[] {
@@ -848,7 +856,13 @@ export function explainAllowedLine(input: {
           ),
         }
       : reading.setup;
-  return { text: [replySentence(played, firstMove, setup), ...rest].join(" ") };
+  const replyText = replySentence(played, firstMove, setup);
+  return {
+    text: [replyText, ...rest].join(" "),
+    ...(!reading.mated && setup.kind === "capture-free" && rest.length === 1
+      ? { focusText: replyText }
+      : {}),
+  };
 }
 
 // A defended piece taken by one worth at least two points less: the

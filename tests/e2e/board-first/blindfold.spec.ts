@@ -48,6 +48,11 @@ for (const width of [320, 420])
     await expect(
       page.getByText("Read by Gemini Flash in the cloud"),
     ).toBeVisible();
+    await expect(bubble).toHaveText("I heard e4. Play it?");
+    await expect(
+      page.getByRole("img", { name: "Board hidden" }),
+    ).not.toContainText("Last move");
+    await page.getByRole("button", { name: "Play e4", exact: true }).click();
     await expect(bubble).toContainText("You played e4");
     expect(asked).toHaveLength(1);
     await expect(bubble).toContainText(/I play [^.]+\./, { timeout: 30_000 });
@@ -110,4 +115,38 @@ test("says plainly when it cannot read a move, and offers choices for a few", as
   await expect(
     page.getByRole("img", { name: "Board hidden" }),
   ).not.toContainText("Last move");
+});
+
+test("a new typed move replaces an incorrect model reading before it is played", async ({
+  page,
+}) => {
+  await page.route("**/*:generateContent*", async (route) => {
+    await route.fulfill({
+      json: {
+        candidates: [
+          {
+            content: {
+              parts: [{ text: JSON.stringify({ choice: "move-f2f4" }) }],
+            },
+          },
+        ],
+      },
+    });
+  });
+  await openBlindfold(page);
+  await say(page, "the king's pawn, two squares up");
+  await expect(page.locator(".rook-bubble__text")).toHaveText(
+    "I heard f4. Play it?",
+  );
+  await expect(
+    page.getByRole("img", { name: "Board hidden" }),
+  ).not.toContainText("Last move");
+  await say(page, "e4");
+  await expect(page.locator(".rook-bubble__text")).toContainText(
+    "You played e4.",
+  );
+  await expect(page.getByText("Read by ChessCue")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Play f4", exact: true }),
+  ).toHaveCount(0);
 });

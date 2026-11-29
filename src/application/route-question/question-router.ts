@@ -22,8 +22,14 @@ export interface QuestionContext {
 
 // Spot the danger: what the player says they see, and the checked facts
 // about the position it may match. The model never sees anything else.
+export interface DangerCoachingContext {
+  readonly goal: string;
+  readonly usedHelp: boolean;
+}
+
 export interface DangerContext {
   readonly text: string;
+  readonly coaching?: DangerCoachingContext | undefined;
   readonly facts: readonly { readonly id: string; readonly text: string }[];
 }
 
@@ -65,6 +71,10 @@ export interface SpokenLinePart {
 
 // What a danger reading names: one of the supplied fact ids, or none.
 export const NO_DANGER = "none";
+export const DANGER_COACH_REQUESTS = [
+  "request-hint",
+  "request-explanation",
+] as const;
 
 export interface QuestionRouter {
   // The name shown in "… understood", such as "Gemini Flash".

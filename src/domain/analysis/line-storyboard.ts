@@ -12,6 +12,7 @@ import {
   PIECE_NAME,
   PIECE_VALUE,
   attackedBy,
+  capturedSquare,
   joinedAnd,
   lineHits,
   linesFor,
@@ -390,16 +391,6 @@ function threatOf(before: Chess, after: Chess, move: Move): Threat | undefined {
       };
   }
   return undefined;
-}
-
-// The square of the piece a capture removes, which differs from the
-// destination only en passant.
-function capturedSquare(move: Move): Square {
-  if (!move.isEnPassant()) return move.to;
-  const square = SQUARES.find(
-    (candidate) => candidate === `${move.to[0] ?? ""}${move.from[1] ?? ""}`,
-  );
-  return square ?? move.to;
 }
 
 function threatFrame(
