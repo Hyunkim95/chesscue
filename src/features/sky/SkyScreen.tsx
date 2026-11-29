@@ -17,7 +17,7 @@ import { Button } from "../../shared/ui/primitives";
 import { useMediaQuery } from "../../shared/ui/use-media-query";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
 import { constellationFor } from "./constellations";
-import { StarMark } from "./StarMark";
+import { StarMark, StarRays } from "./StarMark";
 import { isLit, starLabels } from "./star-state";
 import { StarSheet } from "./StarSheet";
 import "./sky.css";
@@ -310,6 +310,7 @@ export function SkyScreen({
                           key={unitId}
                           transform={`translate(${String(x)} ${String(y)})`}
                         >
+                          {newest && state !== "not-seen" && <StarRays />}
                           <StarMark state={state} />
                           <foreignObject x={-42} y={-22} width={84} height={66}>
                             <Button

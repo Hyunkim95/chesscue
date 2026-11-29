@@ -57,6 +57,9 @@ test("names all four states, counts lit stars, and highlights the newest star", 
   expect(container.querySelector(".sky-star--newest")).toContainElement(
     screen.getByRole("button", { name: "Fork, spotted" }),
   );
+  // Only the newest star ignites with rays.
+  expect(container.querySelectorAll(".sky-rays")).toHaveLength(1);
+  expect(container.querySelector(".sky-star--newest .sky-rays")).not.toBeNull();
 });
 
 test("opens the sheet with ordered moments and passes the selected source to Look", () => {

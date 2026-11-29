@@ -159,6 +159,55 @@
   text-align: center;
 }
 
+/* Rook reads the stars: a constellation traces behind him while he works. */
+.games-reading__sky {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  width: 200px;
+  height: 200px;
+}
+
+.games-reading__sky .constellation-loader {
+  position: absolute;
+  inset: 0;
+}
+
+.games-reading__sky .rook-character {
+  position: relative;
+  margin-bottom: -6px;
+}
+
+.games-reading__found {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.games-reading__glint {
+  animation: games-reading-glint 900ms var(--ui-motion-spring);
+}
+
+@keyframes games-reading-glint {
+  0% {
+    scale: 0.2;
+    rotate: -60deg;
+  }
+  50% {
+    scale: 1.6;
+  }
+  100% {
+    scale: 1;
+    rotate: 0deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .games-reading__glint {
+    animation: none;
+  }
+}
+
 .games-reading__title {
   margin: 0;
   font: 600 24px/1.2 var(--ui-font-display);

@@ -21,3 +21,5 @@ src/generated/
 /research_notes/
 
 .claude/worktrees/
+
+/demo/motion/out/

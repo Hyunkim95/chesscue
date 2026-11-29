@@ -1,5 +1,7 @@
 import { ChessBoard } from "../board/ChessBoard";
+import { ConstellationLoader } from "../../shared/loading/ConstellationLoader";
 import { RookCharacter } from "../../shared/rook/RookCharacter";
+import { Glint } from "../../shared/ui/primitives";
 import "./games-states.css";
 
 export interface ReadingGamesProps {
@@ -26,7 +28,10 @@ export function ReadingGames({
   const current = total > 0 && gameIndex <= total ? 1 / total : 0;
   return (
     <div className="games-state games-reading">
-      <RookCharacter mood="think" size="lg" />
+      <div className="games-reading__sky">
+        <ConstellationLoader size={200} />
+        <RookCharacter mood="think" />
+      </div>
       <h1 className="games-reading__title">Reading your games…</h1>
       <ChessBoard
         className="games-reading__board"
@@ -57,7 +62,11 @@ export function ReadingGames({
       </p>
       {momentsFound > 0 && (
         <p className="games-reading__found" role="status">
-          <span aria-hidden="true">✦ </span>
+          <Glint
+            key={momentsFound}
+            className="games-reading__glint"
+            size={18}
+          />
           {String(momentsFound)} {momentsFound === 1 ? "moment" : "moments"}{" "}
           found so far
         </p>

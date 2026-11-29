@@ -220,6 +220,64 @@
   animation: sky-twinkle 1.8s ease-in-out infinite;
 }
 
+.sky-mark--shining {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sky-glint 3.4s ease-in-out infinite;
+}
+
+.sky-mark__soft {
+  opacity: 0.55;
+}
+
+.sky-rays {
+  fill: var(--ui-color-gold);
+  opacity: 0.4;
+  transform-box: view-box;
+  animation:
+    sky-ignite 1.4s var(--ui-motion-spring) both,
+    sky-rays-turn 40s linear infinite;
+}
+
+.sky-rays__halo {
+  opacity: 0.6;
+  filter: blur(5px);
+}
+
+@keyframes sky-glint {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.18) rotate(12deg);
+  }
+}
+
+@keyframes sky-ignite {
+  from {
+    opacity: 0;
+    scale: 0.2;
+  }
+  to {
+    opacity: 0.4;
+    scale: 1;
+  }
+}
+
+@keyframes sky-rays-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-mark--shining,
+  .sky-rays {
+    animation: none;
+  }
+}
+
 @keyframes sky-twinkle {
   50% {
     opacity: 0.65;

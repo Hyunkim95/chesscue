@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import rook from "../../assets/brand/rating-rook.webp";
 import { RookBubble, RookSays } from "../rook/RookBubble";
+import { ConstellationLoader } from "./ConstellationLoader";
 import { RookCharacter } from "../rook/RookCharacter";
 import "../ui/ui.css";
 import "./loading-state.css";
@@ -93,7 +94,7 @@ function PageSkeleton() {
   );
 }
 
-export type LoadingShape = "page" | "list" | "board";
+export type LoadingShape = "page" | "list" | "board" | "sky";
 
 // A whole screen or section that is still loading.
 export function LoadingState({
@@ -104,6 +105,14 @@ export function LoadingState({
   readonly shape?: LoadingShape;
 }) {
   if (shape === "board") return <PositionLoading>{children}</PositionLoading>;
+  // The sky's content is constellations, so its wait traces one.
+  if (shape === "sky")
+    return (
+      <div className="skeleton-screen skeleton-screen--sky" role="status">
+        <span className="ui-visually-hidden">{children}</span>
+        <ConstellationLoader size={180} />
+      </div>
+    );
   return (
     <div className={`skeleton-screen skeleton-screen--${shape}`} role="status">
       <span className="ui-visually-hidden">{children}</span>

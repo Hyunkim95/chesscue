@@ -806,7 +806,7 @@ export function BoardFirstScreens({
         : tabs(view === "sky" ? "sky" : undefined);
     return (
       <AppShell mode={mode}>
-        <LoadingState>
+        <LoadingState shape={view === "sky" ? "sky" : "page"}>
           {view === "sky"
             ? "Opening your sky…"
             : view === "profile"
