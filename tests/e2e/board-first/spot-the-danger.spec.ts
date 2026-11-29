@@ -412,6 +412,7 @@ test("offline exercise controls teach without crediting a typed answer", async (
   ).toBeVisible();
   await expect(page.getByLabel("Your tries")).toHaveCount(0);
 
+  await openRook(page);
   await say("That knight can win my queen.");
   await expect(
     page.getByRole("heading", { name: /Spotted it\./ }),
