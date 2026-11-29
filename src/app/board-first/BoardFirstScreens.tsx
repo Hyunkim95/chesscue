@@ -54,6 +54,7 @@ import {
 } from "../../features/profile/ProfileScreen";
 import { rankArt } from "../../features/progression/rank-art";
 import { RecapScreen } from "../../features/recap/RecapScreen";
+import { recapRookLine } from "../../features/recap/recap-line";
 import { SkyScreen } from "../../features/sky/SkyScreen";
 import { TodayScreen, type TodayState } from "../../features/today/TodayScreen";
 import { detectOnDeviceCapability } from "../../infrastructure/ai/on-device-capability";
@@ -835,11 +836,9 @@ export function BoardFirstScreens({
           ideas={progress.ideas}
           unitTitles={unitTitles}
           totalUnits={unitTitles.size}
-          rookLine={
-            fresh
-              ? `You found a ${(unitTitles.get(fresh) ?? "new idea").toLowerCase()} in your own game. Next time it shows up, you'll know what to look for.`
-              : "Every position you look at makes the next one easier to see."
-          }
+          rookLine={recapRookLine(
+            fresh ? (unitTitles.get(fresh) ?? "a new idea") : undefined,
+          )}
           onPlayGame={onPlay}
           onNextMoment={() => {
             navigate("today");

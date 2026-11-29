@@ -1300,6 +1300,178 @@
             );
         }
 
+        // Rook as a companion who speaks. The 3D Rook pops in, floats,
+        // and his lantern eyes glow with his voice: the envelope is the
+        // loudness of a recorded line, one value per frame (rook-voice.mjs
+        // sets it from an audio file). Each syllable onset sends a brass
+        // ripple carrying stars.
+        const rookImage = new Image();
+        rookImage.src = "../../src/assets/brand/rook.webp";
+        const rookReady = rookImage.decode().catch(() => undefined);
+
+        function demoEnvelope() {
+          const r = rng(91);
+          const n = Math.round(3.4 * 60);
+          const env = new Array(n).fill(0);
+          let i = 0;
+          while (i < n) {
+            const syllable = 7 + Math.floor(r() * 9);
+            const amp = 0.45 + 0.55 * r();
+            for (let k = 0; k < syllable && i + k < n; k++)
+              env[i + k] = amp * Math.sin((Math.PI * k) / syllable);
+            i += syllable + (r() < 0.22 ? 10 + Math.floor(r() * 16) : 2);
+          }
+          return env;
+        }
+
+        const voice = {
+          env: demoEnvelope(),
+          fps: 60,
+          lead: 0.6,
+          tail: 0.6,
+          x: 300,
+          y: 1010,
+          height: 460,
+        };
+        const voiceDuration = () =>
+          voice.lead + voice.env.length / voice.fps + voice.tail;
+        const level = (t) => {
+          const i = Math.floor((t - voice.lead) * voice.fps);
+          if (i < 0 || i >= voice.env.length) return 0;
+          // A little lookback so the glow eases down between syllables.
+          let v = 0;
+          for (let k = 0; k < 4; k++)
+            v = Math.max(v, (voice.env[i - k] ?? 0) * (1 - k * 0.2));
+          return clamp(v);
+        };
+        const onsets = () => {
+          const out = [];
+          let quiet = true;
+          voice.env.forEach((v, i) => {
+            if (quiet && v > 0.35) {
+              out.push(voice.lead + i / voice.fps);
+              quiet = false;
+            } else if (v < 0.18) quiet = true;
+          });
+          return out;
+        };
+
+        function rookVoice(ctx, t) {
+          const D = voiceDuration();
+          const pop = easeBack(seg(t, 0, 0.5));
+          const out = seg(t, D - 0.45, D);
+          const scale = pop * (1 - easeIn(out));
+          if (scale <= 0.001) return;
+          const g = level(t);
+          const bob = Math.sin(t * 2.6) * 6 * (1 - out);
+          const h = voice.height * (1 + 0.025 * g);
+          const w =
+            (h * rookImage.naturalWidth) / rookImage.naturalHeight || h * 0.59;
+          const cx = voice.x;
+          const base = voice.y + bob;
+          // Jade halo behind him.
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          soft(
+            ctx,
+            cx,
+            base - h * 0.55,
+            h * 0.7 * scale,
+            C.jade,
+            (0.16 + 0.22 * g) * scale,
+          );
+          ctx.restore();
+          // Ripples from his crown, one per syllable onset.
+          const head = [cx, base - h * scale * 0.86];
+          onsets().forEach((born, n) => {
+            const age = (t - born) / 1.2;
+            if (age < 0 || age > 1) return;
+            const radius = 40 + 300 * easeOut(age);
+            const a = (1 - age) * 0.8 * scale;
+            ctx.strokeStyle = rgba(C.brass, a);
+            ctx.lineWidth = 2.2 * (1 - age) + 0.6;
+            ctx.beginPath();
+            ctx.arc(head[0], head[1], radius, Math.PI * 1.12, Math.PI * 1.88);
+            ctx.stroke();
+            for (let k = 0; k < 3; k++) {
+              const ang = Math.PI * (1.25 + 0.25 * k) + Math.sin(n + k) * 0.08;
+              glint(
+                ctx,
+                head[0] + Math.cos(ang) * radius,
+                head[1] + Math.sin(ang) * radius,
+                5 + 3 * (1 - age),
+                a,
+                k === 1 ? C.ivory : C.brass,
+                age * 3 + k,
+              );
+            }
+          });
+          // Rook himself.
+          ctx.save();
+          ctx.translate(cx, base);
+          ctx.rotate((1 - pop) * -0.25 + out * 0.4);
+          ctx.scale(scale, scale);
+          ctx.shadowColor = "rgba(0,0,0,0.55)";
+          ctx.shadowBlur = 30;
+          ctx.shadowOffsetY = 14;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(rookImage, -w / 2, -h, w, h);
+          ctx.shadowColor = "transparent";
+          // Lantern eyes: the original's positions, glowing with the voice.
+          for (const ex of [0.43, 0.58]) {
+            const x = -w / 2 + w * ex;
+            const y = -h + h * 0.22;
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            soft(ctx, x, y, w * (0.07 + 0.16 * g), "#ffcf5a", 0.35 + 0.6 * g);
+            ctx.restore();
+            ctx.fillStyle = rgba("#fff3b0", 0.75 + 0.25 * g);
+            ctx.beginPath();
+            ctx.ellipse(
+              x,
+              y,
+              w * 0.026,
+              h * 0.015 * (0.8 + 0.4 * g),
+              0,
+              0,
+              TAU,
+            );
+            ctx.fill();
+          }
+          ctx.restore();
+          // Motes rising while he speaks.
+          const r = rng(97);
+          for (let i = 0; i < 26; i++) {
+            const born = voice.lead + r() * (D - voice.lead - voice.tail);
+            const life = 1 + r() * 0.8;
+            const age = (t - born) / life;
+            const dx = (r() - 0.5) * w * 1.4;
+            const size = 3 + r() * 6;
+            if (age < 0 || age > 1) continue;
+            glint(
+              ctx,
+              cx + dx + Math.sin(age * 5 + i) * 10,
+              base - h * 0.4 - age * 220,
+              size,
+              Math.sin(age * Math.PI) * (0.3 + 0.7 * level(born)) * scale,
+              i % 3 ? C.brass : C.ivory,
+              age * 2,
+            );
+          }
+          // Entrance and exit sparkle.
+          burst(ctx, t - 0.05, cx, base - h * 0.5, 0.8, 99);
+          if (out > 0)
+            glint(
+              ctx,
+              head[0],
+              head[1],
+              22 * Math.sin(out * Math.PI),
+              Math.sin(out * Math.PI),
+              C.brass,
+              out * 4,
+            );
+        }
+
         // 6. Board to sky: the board's squares lift, trailing dust, and
         // settle as stars; the found idea lights.
         const boardTargets = (() => {
@@ -1488,6 +1660,14 @@
           note: "Still for src/assets/brand/observatory.webp: export the last frame.",
           render: (ctx, t) => title(ctx, t, { title: "", line: "", small: "" }),
         };
+        assets["rook-voice"] = {
+          get duration() {
+            return Math.round(voiceDuration() * 100) / 100;
+          },
+          alpha: true,
+          note: "Rook speaking a line: pops in, lanterns glow with his voice, ripples and motes. rook-voice.mjs drives it from a recorded line.",
+          render: (ctx, t) => rookVoice(ctx, t),
+        };
         for (const name of ["knight", "rook", "queen", "king"])
           assets[`constellation-${name}`] = {
             duration: 5,
@@ -1526,7 +1706,17 @@
               { duration: a.duration, alpha: a.alpha, note: a.note },
             ]),
           ),
-          ready: document.fonts.ready,
+          ready: Promise.all([document.fonts.ready, rookReady]),
+          get voiceLead() {
+            return voice.lead;
+          },
+          // Sets the companion's voice: loudness per frame, 0 to 1.
+          setVoice(env, fps = 60) {
+            voice.env = env;
+            voice.fps = fps;
+            this.assets["rook-voice"].duration =
+              Math.round(voiceDuration() * 100) / 100;
+          },
           // For src/shared/loading/piece-constellations.ts.
           pieces,
           frame(id, t) {
